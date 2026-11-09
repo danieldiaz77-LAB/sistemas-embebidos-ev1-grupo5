@@ -4,7 +4,7 @@ Proyecto del Grupo 5 para Programación de Sistemas Embebidos. La demo obtiene t
 
 ## Hardware y conexiones
 
-La placa reportada es una ESP32 DevKit de 38 pines, USB-C y puente CP2102, con chip ESP32-D0WD-V3 y 4 MB de flash. La identificación exacta del módulo debe comprobarse en su serigrafía. PlatformIO utiliza el perfil `esp32dev`.
+La placa reportada es una ESP32 DevKit de 38 pines, USB-C y puente CP2102, con chip ESP32-D0WD-V3 y 4 MB de flash. La identificación exacta del módulo debe comprobarse en su serigrafía. El firmware también funciona en la SparkFun ESP32 Thing Plus (16 MB de flash); en esa placa el SDA es el pin serigrafiado **21**, no el marcado "23/SDA".
 
 | Sensor | ESP32 |
 | --- | --- |
@@ -17,21 +17,26 @@ El firmware utiliza la dirección I2C `0x76` y admite los identificadores `0x58`
 
 ## Entorno
 
-Desarrollo en Ubuntu, nativo o mediante WSL 2, con PlatformIO y ESP-IDF. `platformio.ini` fija `espressif32@8.0.0`, placa `esp32dev`, framework `espidf`, flash de 4 MB y monitor a 115200 baudios. PlatformIO resuelve las herramientas y el framework de esa plataforma. No se utiliza Arduino.
+El proyecto usa **ESP-IDF directamente** (sin PlatformIO ni Arduino), con la estructura estándar: código en `main/`, configuración en `sdkconfig.defaults` y tabla de particiones en `partitions.csv`.
 
-Se necesita PlatformIO Core disponible como `pio` y un cable USB de datos. En Ubuntu debe existir acceso al puerto serie; en WSL también hay que adjuntar el dispositivo USB a la distribución. Ejecutar los comandos siguientes desde la carpeta que contiene `platformio.ini`.
+- **Versión de referencia: ESP-IDF v6.0.3.** Todo el equipo debe usar la misma versión; un cambio de versión se acuerda y se anota aquí.
+- Instalación: extensión oficial *ESP-IDF* de VS Code o el instalador de Espressif. En WSL 2 hay que adjuntar la placa a la distribución con `usbipd`.
+- En Linux, el usuario debe pertenecer al grupo `dialout` para acceder al puerto serie.
+
+`sdkconfig.defaults` fija flash de 4 MB (válido para placas de 4 MB o más) y la tabla de particiones propia, con 2 MB para la aplicación. `sdkconfig` se genera localmente y no se versiona.
 
 ## Compilar y cargar
 
+Desde una terminal con el entorno de ESP-IDF cargado (*ESP-IDF: Open ESP-IDF Terminal* en VS Code), en la carpeta del proyecto:
+
 ```bash
-pio --version
-pio device list
-pio run
-pio run -t upload --upload-port /dev/ttyUSB0
-pio device monitor --port /dev/ttyUSB0 --baud 115200
+idf.py --version
+idf.py set-target esp32      # solo la primera vez
+idf.py build
+idf.py -p /dev/ttyUSB0 flash monitor
 ```
 
-Cambiar `/dev/ttyUSB0` por el puerto detectado. Cerrar el monitor antes de cargar de nuevo. Para registrar las versiones efectivas puede usarse `pio pkg list`.
+Cambiar `/dev/ttyUSB0` por el puerto detectado. Para salir del monitor: `Ctrl+]`. Si se modifica `sdkconfig.defaults`, borrar `sdkconfig` y ejecutar `idf.py fullclean` para que la configuración nueva se aplique.
 
 ## Panel web
 
@@ -45,10 +50,10 @@ El periodo objetivo de lectura es de 2 segundos. Una muestra de más de 6 segund
 
 ## Organización
 
-- `src/main.c`: tarea de adquisición, estado compartido, Wi-Fi y servidor HTTP.
-- `src/bmp280.c` y `src/bmp280.h`: identificación, calibración y lectura del sensor.
+- `main/main.c`: tarea de adquisición, estado compartido, Wi-Fi y servidor HTTP.
+- `main/bmp280.c` y `main/bmp280.h`: identificación, calibración y lectura del sensor.
 - `dashboard.html`: interfaz web.
-- `src/web_page.h`: interfaz incorporada al firmware.
+- `main/web_page.h`: interfaz incorporada al firmware.
 - `embed_web.py`: generación del archivo anterior.
 - `tests/`: pruebas de lógica y del driver con periféricos simulados.
 
@@ -62,7 +67,7 @@ Pruebas aisladas en Linux, con Node.js y GCC:
 
 ```bash
 node tests/logic.cjs
-gcc -std=c11 -Wall -Wextra -Werror -Wshadow -Wformat=2 -fsanitize=undefined,address -Itests/stubs -Isrc tests/sensor_host.c src/bmp280.c -o /tmp/ev1-sensor-test
+gcc -std=c11 -Wall -Wextra -Werror -Wshadow -Wformat=2 -fsanitize=undefined,address -Itests/stubs -Imain tests/sensor_host.c main/bmp280.c -o /tmp/ev1-sensor-test
 ASAN_OPTIONS=detect_leaks=0 /tmp/ev1-sensor-test
 ```
 
@@ -76,4 +81,3 @@ Esta entrega mide y visualiza temperatura ambiente. No implementa todavía PID, 
 
 - Bosch Sensortec: hojas de datos de BMP280 y BME280, registros y compensación de temperatura.
 - Espressif: documentación de ESP-IDF para ESP32, I2C, Wi-Fi, HTTP y FreeRTOS.
-- PlatformIO: plataforma Espressif32 y framework ESP-IDF.

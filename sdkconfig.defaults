@@ -1,1 +1,9 @@
+# Configuracion base del proyecto (ESP-IDF puro, sin PlatformIO).
+# Se aplica solo cuando no existe sdkconfig: tras cambiarla, borrar sdkconfig y ejecutar idf.py fullclean.
+
+# Flash de 4 MB: funciona en la DevKit de Daniel (4 MB) y en la SparkFun Thing Plus (16 MB).
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# Tabla de particiones propia: app de 2 MB (la predeterminada de ESP-IDF solo deja 1 MB).
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
