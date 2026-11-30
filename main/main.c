@@ -16,10 +16,11 @@
 #include "esp_http_server.h"
 #include "nvs_flash.h"
 #include "bmp280.h"
+#include "control.h"
 #include "web_page.h"
 
-#define SAMPLE_MS 2000U
-#define STALE_MS 6000
+#define SAMPLE_MS 1000U   /* periodo de muestreo: 1 s */
+#define STALE_MS 3000     /* 3 periodos sin dato = lectura vieja */
 #define AP_SSID "SBS-Grupo5"
 #define AP_PASS "ColectorG5!"
 
@@ -99,6 +100,7 @@ static void sensor_task(void *arg)
         int32_t centi = 0;
         if (err == ESP_OK) err = bmp280_read_temp_centi(&sensor, &centi);
         publish(err, centi, sensor.chip_id);
+        if (err == ESP_OK) control_post_temperature(centi);   /* entrega la lectura al control */
         if (err == ESP_OK) {
             int32_t magnitude = centi < 0 ? -centi : centi;
             ESP_LOGI(TAG, "temperatura=%s%"PRId32".%02"PRId32" C; heap=%"PRIu32,
@@ -203,6 +205,9 @@ void app_main(void)
     s_boot = esp_random();
     s_lock = xSemaphoreCreateMutex();
     if (s_lock == NULL) { ESP_LOGE(TAG, "No mutex"); return; }
+    /* El control parte antes que el sensor para que la cola ya exista. */
+    const esp_err_t ctrl_err = control_start();
+    if (ctrl_err != ESP_OK) { ESP_LOGE(TAG, "control: %s", esp_err_to_name(ctrl_err)); return; }
     if (xTaskCreate(sensor_task, "temperature", 4096, NULL, 5, NULL) != pdPASS) {
         ESP_LOGE(TAG, "No sensor task"); return;
     }
