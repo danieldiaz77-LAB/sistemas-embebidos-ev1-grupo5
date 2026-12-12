@@ -1,17 +1,24 @@
-# Monitor de temperatura con ESP32 · EV1
+# Lazo cerrado de temperatura con ESP32 · EV2
 
-Proyecto del Grupo 5 para Programación de Sistemas Embebidos. La demo obtiene temperatura mediante I2C y la muestra por puerto serie y en una página web alojada en la ESP32. El panel incluye gráfico, estado de la lectura y exportación CSV.
+Proyecto del Grupo 5 para Programación de Sistemas Embebidos: prototipo a escala del colector SBS. La ESP32 mide la temperatura del aire (BMP280, I2C) cada 1 s; una máquina de estados enciende un ventilador y abre una compuerta (servo SG90) cuando la temperatura supera el setpoint, y los apaga con histéresis. Un botón de emergencia por interrupción detiene los actuadores (enclavado, rearme manual) y dos LEDs muestran el estado. La temperatura y el estado se ven por puerto serie y en un panel web alojado en la ESP32.
+
+**Diseño completo (bloques, tareas, máquina de estados, requerimientos y guion de la demo): [`docs/arquitectura.md`](docs/arquitectura.md).**
 
 ## Hardware y conexiones
 
 La placa reportada es una ESP32 DevKit de 38 pines, USB-C y puente CP2102, con chip ESP32-D0WD-V3 y 4 MB de flash. La identificación exacta del módulo debe comprobarse en su serigrafía. El firmware también funciona en la SparkFun ESP32 Thing Plus (16 MB de flash); en esa placa el SDA es el pin serigrafiado **21**, no el marcado "23/SDA".
 
-| Sensor | ESP32 |
-| --- | --- |
-| VCC | 3V3 |
-| GND | GND |
-| SDA | GPIO21 |
-| SCL | GPIO22 |
+Todos los pines están definidos en `main/board_pins.h`.
+
+| Elemento | ESP32 | Notas |
+| --- | --- | --- |
+| BMP280 VCC / GND | 3V3 / GND | |
+| BMP280 SDA / SCL | GPIO21 / GPIO22 | I2C, dirección 0x76 |
+| LED verde | GPIO17 | Con 1 kΩ en serie |
+| LED rojo | GPIO27 | Con 1 kΩ en serie |
+| Botón de emergencia | GPIO16 | A GND; pull-up interno |
+| Servo SG90 (señal) | GPIO18 | Alimentación a 5 V (VUSB), GND común |
+| Ventilador | GPIO19 → 1 kΩ → base S8050 | Low side, con diodo en antiparalelo |
 
 El firmware utiliza la dirección I2C `0x76` y admite los identificadores `0x58` (BMP280) y `0x60` (BME280). El identificador se imprime como `chip_id` al inicializar el sensor. Solo se utiliza la medición de temperatura. Las resistencias pull-up internas están desactivadas: el bus necesita pull-ups a 3,3 V, normalmente presentes en el módulo; comprobarlas antes de agregar otras.
 
@@ -46,16 +53,29 @@ Cambiar `/dev/ttyUSB0` por el puerto detectado. Para salir del monitor: `Ctrl+]`
 
 La clave corresponde exclusivamente al punto de acceso de demostración, no a una red doméstica. La ESP32 crea una red local sin acceso a Internet. El panel se sirve desde la placa y no usa servicios externos. `/api/temp` devuelve el estado y la temperatura en centésimas de grado.
 
-El periodo objetivo de lectura es de 2 segundos. Una muestra de más de 6 segundos se considera desactualizada. El navegador conserva hasta 300 muestras; el historial no se guarda permanentemente en la placa.
+El periodo de lectura es de 1 segundo. El panel muestra además el estado de la máquina de estados y el setpoint (ventilador ON / OFF). El navegador conserva hasta 300 muestras; el historial no se guarda permanentemente en la placa.
 
 ## Organización
 
-- `main/main.c`: tarea de adquisición, estado compartido, Wi-Fi y servidor HTTP.
+- `main/main.c`: tarea de adquisición (`temperature`), estado compartido, Wi-Fi y servidor HTTP.
+- `main/control.c`: tarea `control` (dueña de la FSM y de los actuadores), cola de eventos e ISR del botón.
+- `main/fsm.c` y `main/fsm.h`: máquina de estados en C puro (sin ESP-IDF), probada en el PC.
+- `main/actuadores.c`: LEDs, ventilador (GPIO) y servo (PWM con LEDC).
+- `main/board_pins.h`: único lugar con números de pin.
+- `main/idf_component.yml`: fija ESP-IDF 6.0.3 (otra versión detiene el build).
 - `main/bmp280.c` y `main/bmp280.h`: identificación, calibración y lectura del sensor.
 - `dashboard.html`: interfaz web.
 - `main/web_page.h`: interfaz incorporada al firmware.
 - `embed_web.py`: generación del archivo anterior.
-- `tests/`: pruebas de lógica y del driver con periféricos simulados.
+- `tests/`: pruebas de lógica, del driver y de la FSM con periféricos simulados.
+
+## Pruebas en el PC (SIL)
+
+```bash
+gcc -std=c11 -Wall -Wextra -Werror -Imain tests/fsm_host.c main/fsm.c -o /tmp/fsm_host && /tmp/fsm_host
+```
+
+Resultado esperado: `36/36 pruebas OK`.
 
 Si se edita `dashboard.html`, ejecutar `python3 embed_web.py` antes de compilar. El archivo generado se incluye para permitir la compilación directa del proyecto.
 
