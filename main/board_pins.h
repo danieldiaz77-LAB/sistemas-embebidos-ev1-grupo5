@@ -15,7 +15,7 @@
 #define PIN_I2C_SDA     GPIO_NUM_21
 #define PIN_I2C_SCL     GPIO_NUM_22
 
-/* LEDs de estado, cada uno con resistencia en serie de 1 kOhm a GND */
+/* LEDs de estado, cada uno con resistencia en serie de 220 Ohm a GND */
 #define PIN_LED_VERDE   GPIO_NUM_17   /* sistema operativo                     */
 #define PIN_LED_ROJO    GPIO_NUM_27   /* emergencia o falla                    */
 
@@ -24,6 +24,8 @@
 
 /* Actuadores */
 #define PIN_SERVO       GPIO_NUM_18   /* senal PWM 50 Hz del SG90 (compuerta)  */
-#define PIN_VENTILADOR  GPIO_NUM_19   /* base del S8050 (via 1 kOhm)           */
+#define PIN_VENTILADOR  GPIO_NUM_19   /* base del S8050 (via 220 Ohm).
+                                         Mientras llega el transistor: LED amarillo
+                                         como indicador del ventilador.          */
 
 #endif

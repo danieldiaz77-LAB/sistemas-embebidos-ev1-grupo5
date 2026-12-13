@@ -2,11 +2,13 @@
 
 Proyecto del Grupo 5 para Programación de Sistemas Embebidos: prototipo a escala del colector SBS. La ESP32 mide la temperatura del aire (BMP280, I2C) cada 1 s; una máquina de estados enciende un ventilador y abre una compuerta (servo SG90) cuando la temperatura supera el setpoint, y los apaga con histéresis. Un botón de emergencia por interrupción detiene los actuadores (enclavado, rearme manual) y dos LEDs muestran el estado. La temperatura y el estado se ven por puerto serie y en un panel web alojado en la ESP32.
 
-**Diseño completo (bloques, tareas, máquina de estados, requerimientos y guion de la demo): [`docs/arquitectura.md`](docs/arquitectura.md).**
+**Diseño completo (bloques, tareas, sincronización, máquina de estados, requerimientos y guion de la demo): [`docs/arquitectura.md`](docs/arquitectura.md).**
+
+**Resultados de las pruebas en la placa y conexiones en la protoboard: [`docs/pruebas.md`](docs/pruebas.md).**
 
 ## Hardware y conexiones
 
-La placa reportada es una ESP32 DevKit de 38 pines, USB-C y puente CP2102, con chip ESP32-D0WD-V3 y 4 MB de flash. La identificación exacta del módulo debe comprobarse en su serigrafía. El firmware también funciona en la SparkFun ESP32 Thing Plus (16 MB de flash); en esa placa el SDA es el pin serigrafiado **21**, no el marcado "23/SDA".
+La placa del prototipo es la **SparkFun ESP32 Thing Plus** (ESP32 con 16 MB de flash). En esa placa el SDA es el pin serigrafiado **21**, no el marcado "23/SDA". El firmware también funciona en la ESP32 DevKit de 38 pines usada en la EV1.
 
 Todos los pines están definidos en `main/board_pins.h`.
 
@@ -14,11 +16,11 @@ Todos los pines están definidos en `main/board_pins.h`.
 | --- | --- | --- |
 | BMP280 VCC / GND | 3V3 / GND | |
 | BMP280 SDA / SCL | GPIO21 / GPIO22 | I2C, dirección 0x76 |
-| LED verde | GPIO17 | Con 1 kΩ en serie |
-| LED rojo | GPIO27 | Con 1 kΩ en serie |
+| LED verde | GPIO17 | Con 220 Ω en serie |
+| LED rojo | GPIO27 | Con 220 Ω en serie |
 | Botón de emergencia | GPIO16 | A GND; pull-up interno |
 | Servo SG90 (señal) | GPIO18 | Alimentación a 5 V (VUSB), GND común |
-| Ventilador | GPIO19 → 1 kΩ → base S8050 | Low side, con diodo en antiparalelo |
+| Ventilador | GPIO19 → 220 Ω → base S8050 | Low side, con diodo en antiparalelo. Pendiente: por ahora, LED amarillo como indicador |
 
 El firmware utiliza la dirección I2C `0x76` y admite los identificadores `0x58` (BMP280) y `0x60` (BME280). El identificador se imprime como `chip_id` al inicializar el sensor. Solo se utiliza la medición de temperatura. Las resistencias pull-up internas están desactivadas: el bus necesita pull-ups a 3,3 V, normalmente presentes en el módulo; comprobarlas antes de agregar otras.
 
