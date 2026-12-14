@@ -16,10 +16,12 @@
 #include "esp_http_server.h"
 #include "nvs_flash.h"
 #include "bmp280.h"
+#include "control.h"
+#include "board_pins.h"
 #include "web_page.h"
 
-#define SAMPLE_MS 2000U
-#define STALE_MS 6000
+#define SAMPLE_MS 1000U   /* periodo de muestreo: 1 s */
+#define STALE_MS 3000     /* 3 periodos sin dato = lectura vieja */
 #define AP_SSID "SBS-Grupo5"
 #define AP_PASS "ColectorG5!"
 
@@ -66,8 +68,8 @@ static void sensor_task(void *arg)
     bmp280_t sensor = {0};
     bool ready = false;
     const i2c_master_bus_config_t cfg = {
-        .i2c_port = I2C_NUM_0, .sda_io_num = GPIO_NUM_21,
-        .scl_io_num = GPIO_NUM_22, .clk_source = I2C_CLK_SRC_DEFAULT,
+        .i2c_port = I2C_NUM_0, .sda_io_num = PIN_I2C_SDA,
+        .scl_io_num = PIN_I2C_SCL, .clk_source = I2C_CLK_SRC_DEFAULT,
         .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = false,
     };
     /* El bus se crea en la inicializacion, no dentro del ciclo de adquisicion. */
@@ -99,6 +101,7 @@ static void sensor_task(void *arg)
         int32_t centi = 0;
         if (err == ESP_OK) err = bmp280_read_temp_centi(&sensor, &centi);
         publish(err, centi, sensor.chip_id);
+        if (err == ESP_OK) control_post_temperature(centi);   /* entrega la lectura al control */
         if (err == ESP_OK) {
             int32_t magnitude = centi < 0 ? -centi : centi;
             ESP_LOGI(TAG, "temperatura=%s%"PRId32".%02"PRId32" C; heap=%"PRIu32,
@@ -130,6 +133,7 @@ static esp_err_t temp_get(httpd_req_t *req)
     char value[24] = "null";
     char age_text[32] = "null";
     char body[640];
+    const control_info_t ctrl = control_info();   /* estado de la FSM, sin tomar el mutex del sensor */
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
         esp_err_t status_error = httpd_resp_set_status(req, "503 Service Unavailable");
         if (status_error != ESP_OK) return status_error;
@@ -152,10 +156,12 @@ static esp_err_t temp_get(httpd_req_t *req)
         "{\"boot_id\":\"%08"PRIx32"\",\"status\":\"%s\",\"valid\":%s,"
         "\"temperature_centi\":%s,\"age_ms\":%s,\"sample_ms\":%"PRId64","
         "\"uptime_ms\":%"PRId64",\"sequence\":%"PRIu32",\"errors\":%"PRIu32","
-        "\"chip_id\":%u,\"error_code\":%d,\"free_heap\":%"PRIu32",\"period_ms\":%u}",
+        "\"chip_id\":%u,\"error_code\":%d,\"free_heap\":%"PRIu32",\"period_ms\":%u,"
+        "\"estado\":\"%s\",\"sp_on_centi\":%"PRId32",\"sp_off_centi\":%"PRId32"}",
         s_boot, status, valid ? "true" : "false", value, age_text,
         s_data.sampled_ms, uptime, s_data.sequence, s_data.errors,
-        (unsigned)s_data.chip, (int)s_data.error, esp_get_free_heap_size(), SAMPLE_MS);
+        (unsigned)s_data.chip, (int)s_data.error, esp_get_free_heap_size(), SAMPLE_MS,
+        fsm_nombre(ctrl.estado), ctrl.sp_on, ctrl.sp_off);
     if (xSemaphoreGive(s_lock) != pdTRUE) ESP_LOGE(TAG, "mutex release failed");
     if (count < 0 || (size_t)count >= sizeof body)
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "JSON overflow");
@@ -203,6 +209,9 @@ void app_main(void)
     s_boot = esp_random();
     s_lock = xSemaphoreCreateMutex();
     if (s_lock == NULL) { ESP_LOGE(TAG, "No mutex"); return; }
+    /* El control parte antes que el sensor para que la cola ya exista. */
+    const esp_err_t ctrl_err = control_start();
+    if (ctrl_err != ESP_OK) { ESP_LOGE(TAG, "control: %s", esp_err_to_name(ctrl_err)); return; }
     if (xTaskCreate(sensor_task, "temperature", 4096, NULL, 5, NULL) != pdPASS) {
         ESP_LOGE(TAG, "No sensor task"); return;
     }

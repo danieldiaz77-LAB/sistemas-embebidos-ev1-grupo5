@@ -1,0 +1,3 @@
+## Version de ESP-IDF acordada por el equipo: si se compila con otra, el build se detiene.
+dependencies:
+  idf: ">=6.0.3,<6.1"
