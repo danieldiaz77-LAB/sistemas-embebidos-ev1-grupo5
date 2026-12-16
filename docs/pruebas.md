@@ -1,6 +1,6 @@
 # Pruebas en la placa (HIL) – EV2
 
-Registro de las pruebas hechas en el prototipo real: SparkFun ESP32 Thing Plus, ESP-IDF v6.0.3, rama `ev2-lazo-cerrado`. Las pruebas en el PC (SIL) están en `tests/fsm_host.c` (36 de 36 OK).
+Registro de las pruebas hechas en el prototipo real: SparkFun ESP32 Thing Plus, ESP-IDF v6.0.3, rama `ev2-lazo-cerrado`. Las pruebas en el PC (SIL) están en `tests/fsm_host.c` (45 de 45 OK desde el 16-dic; antes 36 de 36).
 
 ## Resumen
 
@@ -11,6 +11,7 @@ Registro de las pruebas hechas en el prototipo real: SparkFun ESP32 Thing Plus, 
 | Lazo cerrado: calentar el sensor → ENFRIANDO → volver a OPERANDO | 12-dic-2026 | ✅ Con el servo y el LED amarillo como indicador del ventilador |
 | Botón de emergencia: latencia, enclavamiento y rearme | 12-dic-2026 | ✅ 22 pulsaciones, latencia de 197 a 454 µs |
 | Falla del sensor (sacar SDA) | Pendiente | — |
+| Rearme con punto de decisión: caliente → ENFRIANDO; bajo SP_off → OPERANDO | 16-dic-2026 | ✅ 11 rearmes, todos al destino correcto (4 dentro de la banda de histéresis) |
 | Ventilador real con transistor; tiempo de enfriamiento con y sin ventilador | Pendiente (falta transistor y diodo) | — |
 
 ## Prueba 1 – Latencia del botón de emergencia (12-dic-2026)
@@ -49,6 +50,26 @@ Valores medidos (µs), en orden: 343, 323, 454, 399, 323, 399, 332, 316, 359, 19
 ## Prueba 2 – Lazo cerrado con servo (12-dic-2026)
 
 Al calentar el BMP280 con los dedos sobre SP_on (ambiente + 1,50 °C), el sistema pasa a ENFRIANDO: verde parpadeando, LED amarillo encendido (orden de encender el ventilador) y servo a 90° (compuerta abierta). Al soltar el sensor y bajar a SP_off, vuelve a OPERANDO: amarillo apagado y servo a 0°. Con el botón presionado durante ENFRIANDO, pasa a EMERGENCIA: amarillo apagado, servo a 0° y rojo fijo. Al rearmar vuelve a OPERANDO y, si el sensor sigue caliente, la siguiente lectura lo lleva otra vez a ENFRIANDO.
+
+> **Cambio del 16-dic:** este comportamiento era ambiguo (dentro de la banda de histéresis se quedaba en OPERANDO aunque estuviera enfriando). Desde el 16-dic, el rearme decide con la temperatura actual: T > SP_off → ENFRIANDO; si no, OPERANDO. Ver `docs/arquitectura.md`, "Salida de las paradas".
+
+## Prueba 3 – Rearme con punto de decisión (16-dic-2026)
+
+Firmware con el cambio del rearme (compilado el 16-dic con ESP-IDF v6.0.3). Calibración: ambiente 25,63 °C → SP_on = 27,13 °C y SP_off = 26,63 °C.
+
+| T filtrada al rearmar | Rearmes | Destino | Resultado |
+|---|---|---|---|
+| Sobre SP_on: 28,31 · 28,69 · 29,23 · 29,35 · 29,39 · 29,47 °C | 6 | ENFRIANDO, sin pasar por OPERANDO | ✅ |
+| Dentro de la banda (entre SP_off y SP_on): 26,69 · 26,70 · 26,75 · 26,97 °C | 4 | ENFRIANDO | ✅ Antes del cambio se quedaba en OPERANDO |
+| Bajo SP_off: 26,46 °C | 1 | OPERANDO | ✅ |
+
+**Otros resultados de la misma prueba**
+
+- En cada salida de EMERGENCIA el monitor imprimió `retoma con T=… (SP_off=26.63 C)`.
+- Enclavamiento: entre los 177 y 182 s se calentó el sensor estando en EMERGENCIA (de 26,36 a 28,69 °C filtrada) y el sistema no salió de EMERGENCIA hasta el rearme manual.
+- Latencia botón → actuadores en estas 11 pulsaciones: 343 a 495 µs, mediana 432 µs. Juntando las 33 pulsaciones del 12 y del 16-dic: 197 a 495 µs, mediana 359 µs. El peor caso queda unas 100 veces por debajo de los 50 ms de NF1.
+- En EMERGENCIA el sensor siguió midiendo cada 1 s, con los actuadores apagados.
+- El celular conectado al panel se desconectó y volvió a conectarse al punto de acceso (consulta SA del Wi-Fi), sin efecto sobre el control.
 
 ## Conexiones en la protoboard (12-dic-2026)
 

@@ -43,7 +43,9 @@ typedef struct {
     uint32_t servo_grados;   /* 0 = compuerta cerrada, 90 = abierta */
 } fsm_salidas_t;
 
-/* Transicion: estado actual + evento (+ temperatura si es EV_TEMP) -> estado siguiente. */
+/* Transicion: estado actual + evento -> estado siguiente.
+   temp_centi se usa en EV_TEMP (la lectura) y en EV_BOTON (la ultima temperatura
+   filtrada, para decidir a donde volver al rearmar). */
 fsm_estado_t fsm_paso(fsm_estado_t actual, fsm_evento_t ev, int32_t temp_centi,
                       const fsm_limites_t *lim);
 

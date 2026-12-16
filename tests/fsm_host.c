@@ -41,14 +41,31 @@ int main(void)
     VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_TEMP, 2200, &LIM) == FSM_EMERGENCIA, "enclavado: lectura fria no libera");
     VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_TEMP, 2600, &LIM) == FSM_EMERGENCIA, "enclavado: lectura caliente no prende nada");
     VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_SIN_SENSOR, 0, &LIM) == FSM_EMERGENCIA, "falla no desenclava");
-    VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_BOTON, 0, &LIM) == FSM_OPERANDO, "rearme con boton");
+
+    /* 3b. Rearme: decide con la temperatura actual (SP_on 23,50 / SP_off 23,00) */
+    VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_BOTON, 2600, &LIM) == FSM_ENFRIANDO, "rearme 26,00 C (sobre SP_on) -> ENFRIANDO");
+    VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_BOTON, 2320, &LIM) == FSM_ENFRIANDO, "rearme 23,20 C (en la banda) -> ENFRIANDO");
+    VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_BOTON, 2301, &LIM) == FSM_ENFRIANDO, "rearme 23,01 C (justo sobre SP_off) -> ENFRIANDO");
+    VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_BOTON, 2300, &LIM) == FSM_OPERANDO, "rearme 23,00 C (= SP_off) -> OPERANDO");
+    VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_BOTON, 2200, &LIM) == FSM_OPERANDO, "rearme 22,00 C -> OPERANDO");
+    const fsm_limites_t sin_calibrar = { 0, 0 };
+    VERIFICAR(fsm_paso(FSM_EMERGENCIA, EV_BOTON, 2200, &sin_calibrar) == FSM_INICIO, "rearme sin setpoint -> INICIO");
+    /* El caso que observo el profe: estaba ENFRIANDO, emergencia, rearme dentro de la banda */
+    s = fsm_paso(FSM_ENFRIANDO, EV_BOTON, 0, &LIM);
+    s = fsm_paso(s, EV_TEMP, 2320, &LIM);
+    s = fsm_paso(s, EV_BOTON, 2320, &LIM);
+    VERIFICAR(s == FSM_ENFRIANDO, "ENFRIANDO -> EMERGENCIA -> rearme en la banda: sigue enfriando");
+    s = fsm_paso(s, EV_TEMP, 2300, &LIM);
+    VERIFICAR(s == FSM_OPERANDO, "...y al llegar a SP_off vuelve a OPERANDO");
 
     /* 4. Falla del sensor */
     VERIFICAR(fsm_paso(FSM_OPERANDO, EV_SIN_SENSOR, 0, &LIM) == FSM_FALLA, "OPERANDO -> FALLA");
     VERIFICAR(fsm_paso(FSM_ENFRIANDO, EV_SIN_SENSOR, 0, &LIM) == FSM_FALLA, "ENFRIANDO -> FALLA");
     VERIFICAR(fsm_paso(FSM_INICIO, EV_SIN_SENSOR, 0, &LIM) == FSM_FALLA, "INICIO -> FALLA");
     VERIFICAR(fsm_paso(FSM_FALLA, EV_SIN_SENSOR, 0, &LIM) == FSM_FALLA, "FALLA se mantiene");
-    VERIFICAR(fsm_paso(FSM_FALLA, EV_TEMP, 2200, &LIM) == FSM_OPERANDO, "sensor vuelve -> OPERANDO");
+    VERIFICAR(fsm_paso(FSM_FALLA, EV_TEMP, 2200, &LIM) == FSM_OPERANDO, "sensor vuelve frio -> OPERANDO");
+    VERIFICAR(fsm_paso(FSM_FALLA, EV_TEMP, 2320, &LIM) == FSM_ENFRIANDO, "sensor vuelve en la banda -> ENFRIANDO");
+    VERIFICAR(fsm_paso(FSM_FALLA, EV_TEMP, 2600, &LIM) == FSM_ENFRIANDO, "sensor vuelve caliente -> ENFRIANDO");
 
     /* 5. Entradas invalidas: lado seguro */
     const fsm_limites_t malos = { .sp_on = 2300, .sp_off = 2350 };
