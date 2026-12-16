@@ -77,7 +77,7 @@ El periodo de lectura es de 1 segundo. El panel muestra además el estado de la 
 gcc -std=c11 -Wall -Wextra -Werror -Imain tests/fsm_host.c main/fsm.c -o /tmp/fsm_host && /tmp/fsm_host
 ```
 
-Resultado esperado: `36/36 pruebas OK`.
+Resultado esperado: `45/45 pruebas OK`.
 
 Si se edita `dashboard.html`, ejecutar `python3 embed_web.py` antes de compilar. El archivo generado se incluye para permitir la compilación directa del proyecto.
 

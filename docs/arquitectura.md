@@ -175,7 +175,7 @@ El profe lo planteó así en la clase del 9-dic: una FSM puede ser una sola tare
 
 1. **El problema es modal.** El sistema se comporta distinto según el modo: la misma entrada significa cosas diferentes. El botón **detiene** en OPERANDO pero **rearma** en EMERGENCIA; una temperatura alta prende el ventilador en OPERANDO pero se **ignora** en EMERGENCIA. Eso es exactamente lo que modela una FSM.
 2. **Los requerimientos se traducen directo a estados.** R2 (ventilador con histéresis) → OPERANDO ⇄ ENFRIANDO; R3 (emergencia enclavada) → EMERGENCIA; R5 (falla del sensor) → FALLA; R4 (indicación) → la tabla de `fsm_salidas`.
-3. **Es verificable.** Cada combinación estado × evento tiene una respuesta definida, y se prueba en el PC sin placa: `tests/fsm_host.c`, 36 pruebas (SIL del V-Model).
+3. **Es verificable.** Cada combinación estado × evento tiene una respuesta definida, y se prueba en el PC sin placa: `tests/fsm_host.c`, 45 pruebas (SIL del V-Model).
 4. **Es segura por construcción.** Un estado desconocido o límites incoherentes llevan a FALLA; las salidas de los estados de parada tienen siempre el ventilador apagado, y una prueba lo verifica para cada estado.
 5. **Es legible y se comunica bien.** El diagrama de estados es el código: quien lee `fsm.c` ve el mismo `switch` que el diagrama.
 6. **Es extensible.** El calefactor y el PID de la EV Final entran como un estado nuevo (CALENTANDO) o como acciones dentro de uno existente, sin tocar la tarea del sensor ni los drivers.
@@ -188,9 +188,24 @@ El profe lo planteó así en la clase del 9-dic: una FSM puede ser una sola tare
 | Superloop con `if` y banderas | Sin estructura: las banderas quedan repartidas, es difícil de probar y de razonar sobre la seguridad |
 | Un estado por tarea (como en el satélite Suchai) | El profe advirtió que complica la sincronización entre tareas; recomendó una sola tarea con `switch` |
 | FSM por tabla (estado × evento → acción) | Más genérica y escalable, pero para 5 estados y 4 eventos el `switch` es más claro de leer y de defender. Si crecen los estados, se migra |
-| Patrón State con punteros a función | Más abstracción de la necesaria en C para 5 estados |
+| Patrón State con punteros a función | Más abstracción de la necesaria en C para 5 estados (ver la equivalencia abajo) |
 | Patrón de comandos | Sirve cuando llegan comandos desde una terminal o estación (el caso del satélite). Aquí las únicas entradas son un sensor y un botón. Queda para la EV Final si la web envía comandos (cambiar el setpoint) |
 | Pipeline solo | Procesa flujos de datos, pero no tiene modos ni enclavamiento; lo usamos solo para la parte de datos |
+
+### Equivalencia con el patrón State (GoF)
+
+El patrón State visto en clase y nuestro `switch` resuelven lo mismo; cambia solo la forma de escribirlo en el código:
+
+| Patrón State | Nuestro código |
+|---|---|
+| **Context** (guarda el estado actual y le delega el trabajo) | La tarea `control`, con su variable `estado` |
+| **Interfaz State** (`doThis()`, `doThat()`) | `fsm_paso()` (transición) y `fsm_salidas()` (acciones) |
+| **ConcreteStates** (una clase por estado) | Un `case` del `switch` por estado |
+| Un estado pide el cambio con `context.changeState()` | `fsm_paso()` devuelve el estado siguiente y `control` lo guarda |
+| Flecha que vuelve al mismo estado ("Command: stop" en rojo) | Evento ignorado: `fsm_paso()` devuelve el mismo estado |
+| "Timeout" del semáforo | `EV_SIN_SENSOR` (3 s sin lecturas) |
+
+Como la transición y las acciones ya están separadas, pasar a punteros a función sería un cambio mecánico si los estados crecen.
 
 ### Moore y no Mealy
 
@@ -208,14 +223,55 @@ stateDiagram-v2
     OPERANDO --> EMERGENCIA: EV_BOTON
     ENFRIANDO --> EMERGENCIA: EV_BOTON
     FALLA --> EMERGENCIA: EV_BOTON
-    EMERGENCIA --> OPERANDO: EV_BOTON (rearme)
     INICIO --> FALLA: EV_SIN_SENSOR
     OPERANDO --> FALLA: EV_SIN_SENSOR (3 s sin datos)
     ENFRIANDO --> FALLA: EV_SIN_SENSOR
-    FALLA --> OPERANDO: EV_TEMP (el sensor volvió)
+    state retomar <<choice>>
+    EMERGENCIA --> retomar: EV_BOTON (rearme)
+    FALLA --> retomar: EV_TEMP (el sensor volvió)
+    retomar --> ENFRIANDO: [T > SP_off]
+    retomar --> OPERANDO: [T ≤ SP_off]
 ```
 
-SP_on = temperatura ambiente + 1,50 °C (se calcula al arrancar). SP_off = SP_on − 0,50 °C (histéresis).
+SP_on = temperatura ambiente + 1,50 °C (se calcula al arrancar). SP_off = SP_on − 0,50 °C (histéresis). El setpoint se calcula una sola vez: ni el rearme ni la vuelta del sensor lo recalculan. Si se rearma antes de terminar la calibración (todavía sin setpoint), vuelve a INICIO.
+
+### Salida de las paradas: punto de decisión (cambio del 16-dic)
+
+**El problema.** Antes, el rearme llevaba siempre a OPERANDO y la siguiente lectura decidía, comparando con SP_on. Por eso a veces se veía OPERANDO y a veces ENFRIANDO. Peor aún: si la temperatura estaba **dentro de la banda de histéresis** (entre SP_off y SP_on), se quedaba en OPERANDO aunque antes de la emergencia estuviera enfriando. La histéresis es memoria: dentro de la banda, solo el estado dice si el ventilador debe estar prendido, y la emergencia borraba esa memoria. A FALLA le pasaba lo mismo cuando volvía el sensor.
+
+**La regla.** Al salir de una parada (rearme de EMERGENCIA o vuelta del sensor en FALLA), la máquina pasa por un **punto de decisión** (pseudoestado *choice* de UML, el rombo). No es un estado: no tiene salidas, el sistema nunca se queda ahí y se evalúa al instante con la temperatura **actual** (filtrada), no con lo que hacía antes de la parada:
+
+- T > SP_off → **ENFRIANDO**: retoma el trabajo hasta llegar al setpoint.
+- T ≤ SP_off → **OPERANDO**.
+
+Las dos condiciones no se superponen y cubren todas las temperaturas, así que no queda ningún caso sin definir. Se compara con SP_off y no con SP_on: dentro de la banda, el sistema sigue enfriando hasta llegar al punto de apagado, igual que si nunca se hubiera detenido.
+
+Ejemplo con 24,00 °C de ambiente (SP_on = 25,50, SP_off = 25,00):
+
+| T al rearmar | Antes | Ahora |
+|---|---|---|
+| 26,0 °C | OPERANDO y, 1 s después, ENFRIANDO | ENFRIANDO de inmediato |
+| 25,2 °C (en la banda) | Se quedaba en OPERANDO ❌ | ENFRIANDO hasta bajar a 25,00 |
+| 24,8 °C | OPERANDO | OPERANDO |
+
+**Detalles que lo hacen robusto:**
+- El sensor sigue midiendo en EMERGENCIA, así que el filtro llega al rearme con lecturas frescas.
+- Si el sensor murió durante la emergencia, la vigilancia de `control.c` corre en la misma vuelta del ciclo, **antes** de aplicar las salidas: pasa directo a FALLA sin alcanzar a prender el ventilador.
+- El monitor imprime `retoma con T=… (SP_off=…)` en cada salida de una parada, como evidencia en la demo.
+
+**Límite conocido.** El rearme vuelve a poner el sistema en marcha por sí solo. En una máquina real, las normas de parada de emergencia (ISO 13850, IEC 60204-1) piden que el rearme **no** rearranque la máquina: se necesita una segunda orden de arranque. Mejora para la EV Final: rearme a un estado de espera con todo apagado y un segundo pulso para arrancar, que pase por este mismo punto de decisión.
+
+### Tabla de transiciones (estado × evento)
+
+Cada combinación tiene respuesta definida. ◇ = punto de decisión.
+
+| Estado \ Evento | EV_LISTO | EV_TEMP | EV_BOTON | EV_SIN_SENSOR |
+|---|---|---|---|---|
+| INICIO | OPERANDO | INICIO (calibrando) | EMERGENCIA | FALLA |
+| OPERANDO | OPERANDO | T ≥ SP_on → ENFRIANDO; si no, OPERANDO | EMERGENCIA | FALLA |
+| ENFRIANDO | ENFRIANDO | T ≤ SP_off → OPERANDO; si no, ENFRIANDO | EMERGENCIA | FALLA |
+| EMERGENCIA | EMERGENCIA | EMERGENCIA (enclavada) | ◇ (sin setpoint → INICIO) | EMERGENCIA |
+| FALLA | FALLA | ◇ | EMERGENCIA | FALLA |
 
 | Estado | LED verde | LED rojo | Ventilador | Servo |
 |---|---|---|---|---|
@@ -227,6 +283,7 @@ SP_on = temperatura ambiente + 1,50 °C (se calcula al arrancar). SP_off = SP_on
 
 Reglas de diseño:
 - El botón es **parada de emergencia** en todos los estados, salvo en EMERGENCIA, donde **rearma**.
+- Al salir de una parada (EMERGENCIA o FALLA) se decide con la temperatura actual: T > SP_off → ENFRIANDO; si no, OPERANDO. El setpoint no se recalcula.
 - EMERGENCIA es **enclavado**: ninguna lectura ni falla lo saca; solo el operador.
 - La lectura del sensor **sigue funcionando** en EMERGENCIA (se sigue viendo en la web), pero los actuadores quedan apagados.
 - Un estado desconocido o límites incoherentes llevan a FALLA (lado seguro).
@@ -258,9 +315,10 @@ Reglas de diseño:
 3. Calentar el BMP280 con los dedos (o con aire tibio): al pasar SP_on → ENFRIANDO: verde parpadea, ventilador ON, servo a 90°.
 4. Soltar: el ventilador enfría el sensor; al bajar de SP_off → OPERANDO: todo se apaga solo. **Ese es el lazo cerrado.**
 5. Presionar el botón: EMERGENCIA, rojo fijo, todo apagado. El monitor imprime la latencia en µs.
-6. Calentar el sensor en EMERGENCIA: no pasa nada (enclavado). Presionar de nuevo: rearme a OPERANDO.
-7. Desconectar SDA del BMP280: a los 3 s FALLA (rojo parpadea). Reconectar: vuelve a OPERANDO.
-8. Mostrar la web (`http://192.168.4.1`): temperatura, estado y setpoint.
+6. Calentar el sensor en EMERGENCIA: no pasa nada (enclavado). Presionar de nuevo con el sensor todavía caliente: rearme **directo a ENFRIANDO** (punto de decisión). El monitor imprime `retoma con T=…`.
+7. Repetir, esperando a que baje de SP_off antes de rearmar: rearme a OPERANDO.
+8. Desconectar SDA del BMP280: a los 3 s FALLA (rojo parpadea). Reconectar: vuelve a OPERANDO o a ENFRIANDO según la temperatura de esa lectura.
+9. Mostrar la web (`http://192.168.4.1`): temperatura, estado y setpoint.
 
 Limitación honesta: el ventilador solo acelera la vuelta a la temperatura ambiente, no enfría bajo ella. En el colector real, el mismo lazo controlará un calefactor (EV Final).
 
@@ -281,8 +339,12 @@ Limitación honesta: el ventilador solo acelera la vuelta a la temperatura ambie
 - **¿Qué es `xTaskDelayUntil` y por qué no `vTaskDelay`?** Mantiene un periodo fijo de 1 s medido desde el despertar anterior; `vTaskDelay` acumularía el tiempo de ejecución de la lectura.
 - **¿Cómo generan el PWM del servo?** Con el periférico LEDC: un timer a 50 Hz con 14 bits, y el canal saca un pulso de 1 a 2 ms según el ángulo (datasheet del SG90).
 - **¿Es seguro un botón de emergencia por software?** Para el prototipo sirve, pero en una máquina real la parada de emergencia debe cortar la energía por hardware (contacto normalmente cerrado), sin depender del microcontrolador. Queda como mejora para el colector real.
-- **¿Qué pasa si se pierde el sensor?** A los 3 s sin lecturas, FALLA: todo apagado y el rojo parpadea. Al volver las lecturas, pasa a OPERANDO.
-- **¿Dónde está el V-Model?** Requerimientos (sección 6) → diseño (secciones 1–5) → implementación → pruebas unitarias SIL (`tests/fsm_host.c`, 36 pruebas) → pruebas de integración HIL (guion de la demo).
+- **¿Qué pasa si se pierde el sensor?** A los 3 s sin lecturas, FALLA: todo apagado y el rojo parpadea. Al volver las lecturas, se decide con esa lectura: ENFRIANDO si T > SP_off, si no OPERANDO.
+- **¿A dónde vuelve después de la emergencia, y por qué?** A donde diga la temperatura actual, no a donde estaba: T > SP_off → ENFRIANDO, si no OPERANDO. Así se elimina el caso ambiguo dentro de la banda de histéresis, y la respuesta es siempre la misma para la misma temperatura.
+- **¿Por qué SP_off y no SP_on?** Para que, dentro de la banda, retome el enfriamiento hasta el punto de apagado, igual que si nunca se hubiera detenido.
+- **¿El rombo es un estado más?** No. Es un pseudoestado de decisión: no tiene salidas, el sistema nunca se queda ahí y no está en el `enum`. En el código es la función `retomar()` de `fsm.c`.
+- **¿El rearme vuelve a arrancar la máquina?** Sí, y lo declaramos como límite: las normas piden una segunda orden de arranque. Es la mejora propuesta para la EV Final.
+- **¿Dónde está el V-Model?** Requerimientos (sección 6) → diseño (secciones 1–5) → implementación → pruebas unitarias SIL (`tests/fsm_host.c`, 45 pruebas) → pruebas de integración HIL (guion de la demo).
 
 ---
 
