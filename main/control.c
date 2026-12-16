@@ -106,6 +106,7 @@ static void control_task(void *arg)
     int n_calib = 0;
     int64_t ultima_lectura_us = esp_timer_get_time();
     int64_t ultimo_boton_us = 0;
+    int32_t t_ultima = 0;            /* ultima temperatura filtrada: decide el rearme */
     uint32_t ultimo_servo = 0;
     bool fase = false;
 
@@ -122,7 +123,7 @@ static void control_task(void *arg)
             /* Antirrebote por tiempo: un contacto mecanico genera varios flancos. */
             if (ev.t_us - ultimo_boton_us >= ANTIRREBOTE_US) {
                 ultimo_boton_us = ev.t_us;
-                estado = fsm_paso(estado, EV_BOTON, 0, &lim);
+                estado = fsm_paso(estado, EV_BOTON, t_ultima, &lim);
             }
         } else if (hay && ev.tipo == EV_TEMP) {
             ultima_lectura_us = ahora;
@@ -133,6 +134,7 @@ static void control_task(void *arg)
                 ESP_LOGI(TAG, "calibrando ambiente %d/%d", n_calib, MUESTRAS_CALIB);
                 if (n_calib == MUESTRAS_CALIB) {
                     const int32_t ambiente = suma_calib / MUESTRAS_CALIB;
+                    t_ultima = ambiente;
                     lim.sp_on = ambiente + OFFSET_SP_CENTI;
                     lim.sp_off = lim.sp_on - HISTERESIS_CENTI;
                     ESP_LOGI(TAG, "ambiente=%.2f C | ventilador ON en %.2f C, OFF en %.2f C",
@@ -141,6 +143,7 @@ static void control_task(void *arg)
                 }
             } else {
                 const int32_t t = filtrar(ev.temp_centi);
+                t_ultima = t;
                 estado = fsm_paso(estado, EV_TEMP, t, &lim);
                 ESP_LOGI(TAG, "T=%.2f C (filtrada) | %s", t / 100.0, fsm_nombre(estado));
             }
@@ -164,6 +167,10 @@ static void control_task(void *arg)
 
         if (estado != antes) {
             ESP_LOGW(TAG, "%s -> %s", fsm_nombre(antes), fsm_nombre(estado));
+            if (antes == FSM_EMERGENCIA || antes == FSM_FALLA) {
+                /* Evidencia del punto de decision: con que temperatura se eligio el destino. */
+                ESP_LOGI(TAG, "retoma con T=%.2f C (SP_off=%.2f C)", t_ultima / 100.0, lim.sp_off / 100.0);
+            }
             if (estado == FSM_EMERGENCIA) {
                 /* Evidencia de tiempo real: cuanto tardo desde la ISR hasta apagar actuadores. */
                 ESP_LOGW(TAG, "latencia boton -> actuadores = %lld us",

@@ -4,6 +4,18 @@
 /* Regla general: EV_BOTON es parada de emergencia en todos los estados,
    salvo en EMERGENCIA, donde significa "rearme". */
 
+/* Punto de decision al salir de una parada (rearme de EMERGENCIA o vuelta del
+   sensor en FALLA). No es un estado: no tiene salidas y se evalua al instante
+   con la temperatura actual, no con lo que hacia antes de la parada.
+   Las dos condiciones no se superponen y cubren todas las temperaturas.
+   Se compara con sp_off (y no con sp_on) para que, dentro de la banda de
+   histeresis, el sistema retome el enfriamiento hasta llegar al setpoint. */
+static fsm_estado_t retomar(int32_t temp_centi, const fsm_limites_t *lim)
+{
+    if (temp_centi > lim->sp_off) return FSM_ENFRIANDO;
+    return FSM_OPERANDO;
+}
+
 fsm_estado_t fsm_paso(fsm_estado_t actual, fsm_evento_t ev, int32_t temp_centi,
                       const fsm_limites_t *lim)
 {
@@ -34,15 +46,15 @@ fsm_estado_t fsm_paso(fsm_estado_t actual, fsm_evento_t ev, int32_t temp_centi,
         return FSM_ENFRIANDO;
 
     case FSM_EMERGENCIA:
-        /* Enclavado: ninguna lectura ni falla lo saca; solo el operador lo rearma. */
-        if (ev == EV_BOTON) return FSM_OPERANDO;
+        /* Enclavado: ninguna lectura ni falla lo saca; solo el operador lo rearma.
+           Si se rearma antes de terminar la calibracion (sin setpoint), vuelve a INICIO. */
+        if (ev == EV_BOTON) return lim_ok ? retomar(temp_centi, lim) : FSM_INICIO;
         return FSM_EMERGENCIA;
 
     case FSM_FALLA:
         if (ev == EV_BOTON) return FSM_EMERGENCIA;
-        /* Si el sensor vuelve, se retoma en OPERANDO (ventilador apagado);
-           si la temperatura esta alta, la siguiente lectura pasa a ENFRIANDO. */
-        if (ev == EV_TEMP && lim_ok) return FSM_OPERANDO;
+        /* Si el sensor vuelve, se decide con esa lectura (mismo punto de decision). */
+        if (ev == EV_TEMP && lim_ok) return retomar(temp_centi, lim);
         return FSM_FALLA;
 
     default:
