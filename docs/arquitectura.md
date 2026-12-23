@@ -24,7 +24,8 @@ flowchart LR
     subgraph OUT[Salidas]
         LV[LED verde · GPIO17]
         LR[LED rojo · GPIO27]
-        Q[S8050] --> FAN[Ventilador]
+        LA[LED amarillo<br/>orden de enfriar]
+        REL[Relé HL-52S] --> FAN[Ventilador]
         SRV[Servo SG90<br/>compuerta]
         WEB[Panel web<br/>celular / PC]
     end
@@ -32,7 +33,8 @@ flowchart LR
     BTN --> GPIOI
     GPIOO --> LV
     GPIOO --> LR
-    GPIOO -->|GPIO19 · 220 Ω| Q
+    GPIOO -->|GPIO19 · activo en bajo| REL
+    GPIOO -->|GPIO19 · activo en bajo| LA
     LEDC -->|GPIO18| SRV
     WIFI --> WEB
 ```
@@ -46,9 +48,17 @@ flowchart LR
 | LED rojo | GPIO27 | GPIO → 220 Ω → ánodo; cátodo → GND |
 | Botón | GPIO16 | Una pata al GPIO, la otra a GND (pull-up interno activo) |
 | Servo SG90 | GPIO18 (señal, naranjo) | Rojo → 5 V (VUSB), café → GND común |
-| Ventilador | GPIO19 → 220 Ω → base del S8050 | Emisor → GND; colector → (−) del ventilador; (+) del ventilador → 5 V. Diodo (1N4007 o 1N5819) en antiparalelo con el ventilador: cátodo a +5 V. **Pendiente:** falta el transistor y el diodo; mientras tanto, un LED amarillo con 220 Ω en el GPIO19 indica cuándo se ordena encender el ventilador |
+| Relé HL-52S (canal 1) | GPIO19 → In1 | Vcc → 5 V (VUSB), Gnd → GND común, jumper JDVcc–Vcc puesto. **Se activa con nivel bajo:** 0 = cerrado (gira), 1 = abierto (detenido) |
+| Ventilador | Contactos del relé | 5 V → COM; NO → (+) del ventilador; (−) del ventilador → GND |
+| LED amarillo | GPIO19 | 3V3 → 220 Ω → ánodo; cátodo → GPIO19. Enciende con el pin en 0, igual que el relé |
 
-Por qué un transistor: un GPIO de la ESP32 entrega pocos mA a 3,3 V, y un ventilador consume del orden de 100 mA. El S8050 funciona como interruptor ("low side"): con unos 12 mA de base ((3,3 V − 0,7 V) / 220 Ω), dentro de lo que entrega un GPIO, conmuta sin problema un ventilador pequeño. El diodo absorbe el pico de tensión que genera la bobina del motor al apagarse.
+Por qué un relé: un GPIO de la ESP32 entrega pocos mA a 3,3 V y no puede alimentar un ventilador. El relé es un interruptor mecánico que el GPIO acciona a través de un optoacoplador y un transistor que ya vienen en el módulo, junto con el diodo de la bobina. Sus contactos están aislados del circuito de control, así que el ventilador puede usar otra fuente (por ejemplo, 12 V) sin que esa tensión llegue a la ESP32.
+
+Límite del relé: solo sirve para encender y apagar, que es lo que necesita el control con histéresis. No admite PWM, porque es mecánico: tarda milisegundos en conmutar y se desgasta con cada ciclo. La velocidad variable requiere un MOSFET de nivel lógico en su lugar.
+
+Polaridad en el código: `VENTILADOR_NIVEL_ON` en `board_pins.h` (0 para este relé, 1 para un transistor o MOSFET). `actuadores_init()` escribe el nivel de apagado antes de configurar el pin como salida, para no dar una orden de encendido al arrancar.
+
+El LED amarillo indica la **orden** de enfriar, no que el ventilador esté girando.
 
 Resistencia de los LEDs: con 220 Ω la corriente es de unos 6 mA en el rojo ((3,3 V − 2,0 V) / 220 Ω) y unos 5 mA en el verde, bajo lo que entrega un GPIO de forma segura.
 
@@ -56,7 +66,7 @@ Ventilador disponible: es de 12 V DC. A 5 V gira más lento pero arranca (probad
 
 Por qué no se usan GPIO 0, 2, 5, 12 y 15: son pines de arranque (strapping) y cambian el modo de booteo según su nivel.
 
-Posición en la protoboard (30 filas): la placa ocupa las filas 15–30 (pines izquierdos en la columna B, derechos en la H) y los componentes van en las filas 1–12. Las filas 13 y 14 quedan tapadas por el borde de la placa. El detalle agujero por agujero está en `docs/pruebas.md`.
+Posición en la protoboard (64 filas): la placa ocupa las filas 48–63 (pines izquierdos en la columna B, derechos en la H) y los componentes van en las filas 34–45. Las filas 46 y 47 quedan bajo la antena. El detalle agujero por agujero y el diagrama están en `docs/pruebas.md`.
 
 ---
 
@@ -67,7 +77,7 @@ Posición en la protoboard (30 filas): la placa ocupa las filas 15–30 (pines i
 | Aplicación | `fsm.c`, `control.c`, `main.c` (web) | Qué hacer: estados, transiciones, setpoint, panel |
 | Sistema operativo | FreeRTOS (tareas, cola, mutex, sección crítica, ISR) | Cuándo y en qué orden: planificación por prioridades |
 | Drivers | `bmp280.c`, `actuadores.c`, drivers de ESP-IDF (I2C, GPIO, LEDC) | Cómo hablar con el hardware |
-| Hardware | ESP32, BMP280, LEDs, S8050, ventilador, SG90 | — |
+| Hardware | ESP32, BMP280, LEDs, relé HL-52S, ventilador, SG90 | — |
 
 `fsm.c` es C puro: no incluye nada de ESP-IDF. Por eso se compila y prueba en el PC (`tests/fsm_host.c`, prueba SIL) y el mismo archivo corre en la placa (prueba HIL).
 
@@ -337,6 +347,8 @@ Limitación honesta: el ventilador solo acelera la vuelta a la temperatura ambie
 - **¿Qué es la histéresis y por qué?** Dos umbrales (ON en SP_on, OFF en SP_off). Sin ella, el ventilador se prendería y apagaría muchas veces cuando T oscila alrededor del umbral.
 - **¿Por qué control tiene mayor prioridad que el sensor?** Por criticidad (atiende la emergencia). Pasa casi todo el tiempo bloqueada, así que no acapara la CPU.
 - **¿Qué es `xTaskDelayUntil` y por qué no `vTaskDelay`?** Mantiene un periodo fijo de 1 s medido desde el despertar anterior; `vTaskDelay` acumularía el tiempo de ejecución de la lectura.
+- **¿Por qué el ventilador no usa PWM?** Porque lo conmuta un relé, que es mecánico y no lo soporta. Para el control con histéresis basta con encender y apagar. La velocidad variable necesita un MOSFET de nivel lógico.
+- **¿Por qué el GPIO19 en 0 enciende el ventilador?** Porque el módulo de relé se activa con nivel bajo. La polaridad está en un solo lugar: `VENTILADOR_NIVEL_ON`, en `board_pins.h`.
 - **¿Cómo generan el PWM del servo?** Con el periférico LEDC: un timer a 50 Hz con 14 bits, y el canal saca un pulso de 1 a 2 ms según el ángulo (datasheet del SG90).
 - **¿Es seguro un botón de emergencia por software?** Para el prototipo sirve, pero en una máquina real la parada de emergencia debe cortar la energía por hardware (contacto normalmente cerrado), sin depender del microcontrolador. Queda como mejora para el colector real.
 - **¿Qué pasa si se pierde el sensor?** A los 3 s sin lecturas, FALLA: todo apagado y el rojo parpadea. Al volver las lecturas, se decide con esa lectura: ENFRIANDO si T > SP_off, si no OPERANDO.
@@ -353,8 +365,6 @@ Limitación honesta: el ventilador solo acelera la vuelta a la temperatura ambie
 | Riesgo | Prob. | Impacto | Mitigación |
 |---|---|---|---|
 | El servo provoca caídas de tensión y reinicia la ESP32 (brown-out) | Media | Alto | Alimentarlo de VUSB y, si hay, un condensador de 100–470 µF entre 5 V y GND cerca del servo |
-| Pico inductivo del ventilador daña el S8050 | Media | Medio | Diodo en antiparalelo; conseguir 1N4007 o 1N5819 (no viene en el kit) |
-| El ventilador consume más de lo que soporta el S8050 | Baja | Medio | Leer la etiqueta o medir; si pasa de unos 300 mA, usar un MOSFET de nivel lógico |
-| No hay transistor ni diodo en el kit que tenemos (12-dic) | Alta | Medio | Comprarlos el lunes 14-dic o pedirlos al profe; mientras tanto, LED amarillo como indicador en el GPIO19, sin cambios en el código |
-| El ventilador es de 12 V y a 5 V gira lento | Alta | Bajo | Suficiente para enfriar el sensor a pocos cm; si no basta, alimentarlo con un adaptador de 12 V a través del mismo transistor, con GND común |
+| Firmware anterior con el relé conectado: la polaridad queda al revés y el ventilador gira en OPERANDO y en EMERGENCIA | Media | Alto | Cargar siempre la versión con `VENTILADOR_NIVEL_ON`; revisar al arrancar que en OPERANDO el ventilador esté detenido |
+| El ventilador es de 12 V y a 5 V gira lento | Alta | Bajo | Alimentarlo con una fuente de 12 V a través de los contactos del relé, sin pasar por la protoboard ni por la ESP32 |
 | Código que el equipo no domina | Media | Alto | Revisión archivo por archivo con las preguntas de la sección 8; cada integrante explica una parte |

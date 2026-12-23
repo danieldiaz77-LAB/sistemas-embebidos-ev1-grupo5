@@ -12,7 +12,8 @@ Registro de las pruebas hechas en el prototipo real: SparkFun ESP32 Thing Plus, 
 | Botón de emergencia: latencia, enclavamiento y rearme | 12-dic-2026 | ✅ 22 pulsaciones, latencia de 197 a 454 µs |
 | Falla del sensor (sacar SDA) | Pendiente | — |
 | Rearme con punto de decisión: caliente → ENFRIANDO; bajo SP_off → OPERANDO | 16-dic-2026 | ✅ 11 rearmes, todos al destino correcto (4 dentro de la banda de histéresis) |
-| Ventilador real con transistor; tiempo de enfriamiento con y sin ventilador | Pendiente (falta transistor y diodo) | — |
+| Ventilador real con relé: gira en ENFRIANDO y se detiene en OPERANDO y EMERGENCIA | 23-dic-2026 | ✅ Alimentado a 5 V |
+| Tiempo de enfriamiento con y sin ventilador | Pendiente | Línea base sin ventilador medida el 22-dic |
 
 ## Prueba 1 – Latencia del botón de emergencia (12-dic-2026)
 
@@ -71,20 +72,45 @@ Firmware con el cambio del rearme (compilado el 16-dic con ESP-IDF v6.0.3). Cali
 - En EMERGENCIA el sensor siguió midiendo cada 1 s, con los actuadores apagados.
 - El celular conectado al panel se desconectó y volvió a conectarse al punto de acceso (consulta SA del Wi-Fi), sin efecto sobre el control.
 
-## Conexiones en la protoboard (12-dic-2026)
+## Prueba 4 – Ventilador real con relé (23-dic-2026)
 
-Protoboard de 30 filas. La placa ocupa las filas 15–30: pines izquierdos en la columna B (filas 15–26) y derechos en la H (filas 15–30). Las filas 13 y 14 quedan tapadas por el borde de la placa. Resistencias de 220 Ω.
+**Funcionamiento:** el ventilador (12 V DC, alimentado a 5 V) se conmuta con el canal 1 del módulo de relé HL-52S desde el GPIO19.
+
+| Estado | LED amarillo | Ventilador |
+|---|---|---|
+| OPERANDO | Apagado | Detenido |
+| ENFRIANDO | Encendido | Gira |
+| EMERGENCIA | Apagado | Detenido |
+
+**Línea base sin ventilador (22-dic-2026).** Medida antes de conectar el relé, con el sensor calentado con los dedos. Ambiente 23,08 °C, SP_on = 24,58 °C y SP_off = 24,08 °C. Temperaturas filtradas.
+
+| Estado | Temperatura | Tiempo | Velocidad media |
+|---|---|---|---|
+| EMERGENCIA (todo apagado) | 24,64 → 24,42 °C | 10 s | 0,022 °C/s |
+| ENFRIANDO (sin ventilador conectado) | 24,40 → 24,12 °C | 17 s | 0,016 °C/s |
+
+Sin ventilador, ENFRIANDO no enfría más rápido que tener todo apagado. Es la referencia para la comparación.
+
+**Pendiente:** repetir la medición con el ventilador, partiendo de la misma temperatura y a la misma distancia del sensor.
+
+**Límite:** la latencia de la prueba 1 no incluye el tiempo mecánico del relé, que todavía no se ha medido.
+
+## Conexiones en la protoboard (23-dic-2026)
+
+Protoboard de 64 filas. La placa ocupa las filas 48–63: pines izquierdos en la columna B (filas 48–59) y derechos en la H (filas 48–63). Las filas 46 y 47 quedan bajo la antena. Resistencias de 220 Ω.
+
+![Conexiones en la protoboard](conexiones-protoboard.png)
 
 | Elemento | Pin (posición) | Conexiones |
 |---|---|---|
-| Riel + izquierdo (5 V) | VUSB (B24) | Cable A24 → riel + izquierdo |
-| GND | GND (H27) | Cable J27 → riel − derecho; puente entre los dos rieles − en la fila 1 |
+| Riel + izquierdo (5 V) | VUSB (B57) | Cable A57 → riel + izquierdo |
+| GND | GND (H60) | Cable J60 → riel − derecho; puente entre los dos rieles − |
 | Riel + derecho | — | No se usa |
-| BMP280 | 3V3 (H29), GPIO21 (H15), GPIO22 (B16) | VCC → I29, SDA → I15, SCL → A16, GND → riel − |
-| LED rojo | GPIO27 (B21) | A21 → A3; 220 Ω B3–B5; LED C5 (+) / C6 (−); A6 → riel − izquierdo |
-| LED verde | GPIO17 (H16) | J16 → J2; 220 Ω H2–H4; LED G4 (+) / G5 (−); J5 → riel − derecho |
-| Botón | GPIO16 (H17) | Patas en D9, D11, G9 y G11; J17 → J9; A11 → riel − izquierdo. Las filas 9 y 11 quedan ocupadas por el botón |
-| Servo SG90 | GPIO18 (H19) | Señal (naranjo) → I19; rojo → riel + izquierdo (5 V); café → riel − |
-| LED amarillo (indicador del ventilador) | GPIO19 (H18) | J18 → A10; 220 Ω B10–B12; LED A12 (+) / pata corta directo al riel − izquierdo |
-
-**Transistor del ventilador (cuando llegue):** irá en la mitad derecha, filas 6, 7 y 8, que quedan libres para eso.
+| BMP280 | 3V3 (H62), GPIO21 (H48), GPIO22 (B49) | VCC → I62, SDA → I48, SCL → A49, GND → riel − |
+| LED rojo | GPIO27 (B54) | A54 → A36; 220 Ω B36–B38; LED C38 (+) / C39 (−); A39 → riel − izquierdo |
+| LED verde | GPIO17 (H49) | J49 → J35; 220 Ω H35–H37; LED G37 (+) / G38 (−); J38 → riel − derecho |
+| Botón | GPIO16 (H50) | Patas en D42, D44, G42 y G44; J50 → J42; A44 → riel − izquierdo |
+| Servo SG90 | GPIO18 (H52) | Señal (naranjo) → I52; rojo → riel + izquierdo (5 V); café → riel − |
+| LED amarillo | 3V3 (H62) y GPIO19 (H51) | J62 → A43; 220 Ω B43–B45; LED A45 (+) / A41 (−); C41 → J51 |
+| Relé HL-52S | GPIO19 (H51) | In1 → I51; Vcc → riel + izquierdo (5 V); Gnd → riel −; In2 libre; jumper JDVcc–Vcc puesto |
+| Ventilador | Canal 1 del relé (el más cercano al jumper) | COM (borne del medio) → riel + izquierdo; NO → cable rojo; cable negro (extensión amarilla) → riel −. NC libre |
