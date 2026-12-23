@@ -21,6 +21,11 @@ static const char *const TAG = "ACTUADORES";
 
 esp_err_t actuadores_init(void)
 {
+    /* El nivel de "apagado" se deja escrito ANTES de configurar el pin como salida.
+       El rele se activa con nivel bajo y el pin parte en 0: sin esto, recibiria una
+       orden de encendido por un instante en cada arranque. */
+    ventilador(false);
+
     /* LEDs y ventilador: salidas digitales simples. */
     const gpio_config_t salidas = {
         .pin_bit_mask = (1ULL << PIN_LED_VERDE) | (1ULL << PIN_LED_ROJO) | (1ULL << PIN_VENTILADOR),
@@ -31,7 +36,6 @@ esp_err_t actuadores_init(void)
     };
     esp_err_t err = gpio_config(&salidas);
     if (err != ESP_OK) return err;
-    ventilador(false);   /* el ventilador parte apagado antes que nada */
 
     /* Servo: un timer de LEDC genera la frecuencia y un canal saca el pulso por el pin. */
     const ledc_timer_config_t timer = {
@@ -60,7 +64,11 @@ esp_err_t actuadores_init(void)
 
 void led_verde(bool encendido)  { (void)gpio_set_level(PIN_LED_VERDE, encendido ? 1U : 0U); }
 void led_rojo(bool encendido)   { (void)gpio_set_level(PIN_LED_ROJO, encendido ? 1U : 0U); }
-void ventilador(bool encendido) { (void)gpio_set_level(PIN_VENTILADOR, encendido ? 1U : 0U); }
+void ventilador(bool encendido)
+{
+    /* La polaridad depende del hardware (rele o transistor): ver board_pins.h. */
+    (void)gpio_set_level(PIN_VENTILADOR, encendido ? VENTILADOR_NIVEL_ON : !VENTILADOR_NIVEL_ON);
+}
 
 esp_err_t servo_grados(uint32_t grados)
 {

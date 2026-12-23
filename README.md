@@ -20,7 +20,9 @@ Todos los pines están definidos en `main/board_pins.h`.
 | LED rojo | GPIO27 | Con 220 Ω en serie |
 | Botón de emergencia | GPIO16 | A GND; pull-up interno |
 | Servo SG90 (señal) | GPIO18 | Alimentación a 5 V (VUSB), GND común |
-| Ventilador | GPIO19 → 220 Ω → base S8050 | Low side, con diodo en antiparalelo. Pendiente: por ahora, LED amarillo como indicador |
+| Relé HL-52S (In1) | GPIO19 | Se activa con nivel bajo; módulo alimentado a 5 V |
+| Ventilador | Contactos COM y NO del relé | De 12 V, alimentado a 5 V |
+| LED amarillo | GPIO19 | De 3V3 al GPIO19 con 220 Ω; indica la orden de enfriar |
 
 El firmware utiliza la dirección I2C `0x76` y admite los identificadores `0x58` (BMP280) y `0x60` (BME280). El identificador se imprime como `chip_id` al inicializar el sensor. Solo se utiliza la medición de temperatura. Las resistencias pull-up internas están desactivadas: el bus necesita pull-ups a 3,3 V, normalmente presentes en el módulo; comprobarlas antes de agregar otras.
 
@@ -97,7 +99,7 @@ La prueba de JavaScript simula el DOM. La prueba de C simula I2C y comprueba com
 
 ## Alcance y límites
 
-Esta entrega mide y visualiza temperatura ambiente. No implementa todavía PID, control de RPM, calefactor ni máquina de estados de seguridad del sistema final. El sensor ambiental de la demo no sustituye la termocupla prevista en el anteproyecto. La exactitud necesita contrastarse con una referencia independiente.
+Esta versión mide la temperatura y controla el ventilador y la compuerta con una máquina de estados e histéresis. No implementa PID, velocidad variable del ventilador, control de RPM ni calefactor. El sensor ambiental de la demo no sustituye la termocupla prevista en el anteproyecto. La exactitud necesita contrastarse con una referencia independiente.
 
 ## Referencias
 
