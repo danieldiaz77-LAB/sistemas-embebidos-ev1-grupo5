@@ -24,8 +24,11 @@
 
 /* Actuadores */
 #define PIN_SERVO       GPIO_NUM_18   /* senal PWM 50 Hz del SG90 (compuerta)  */
-#define PIN_VENTILADOR  GPIO_NUM_19   /* base del S8050 (via 220 Ohm).
-                                         Mientras llega el transistor: LED amarillo
-                                         como indicador del ventilador.          */
+#define PIN_VENTILADOR  GPIO_NUM_19   /* entrada IN1 del modulo de rele HL-52S   */
+
+/* Nivel del pin que ENCIENDE el ventilador. El HL-52S se activa con nivel bajo:
+   0 = rele cerrado (gira), 1 = rele abierto (detenido).
+   Con un transistor o MOSFET en vez del rele, cambiar a 1. */
+#define VENTILADOR_NIVEL_ON  0U
 
 #endif
