@@ -1,5 +1,7 @@
 # Pruebas en la placa (HIL) – EV2
 
+> **Pruebas del hito 2 (EV2).** Las del hito 3 están en `docs/hito3-montaje.md` y `docs/hito3-arquitectura.md`.
+
 Registro de las pruebas hechas en el prototipo real: SparkFun ESP32 Thing Plus, ESP-IDF v6.0.3, rama `ev2-lazo-cerrado`. Las pruebas en el PC (SIL) están en `tests/fsm_host.c` (45 de 45 OK desde el 16-dic; antes 36 de 36).
 
 ## Resumen

@@ -65,13 +65,13 @@ fsm_estado_t fsm_paso(fsm_estado_t actual, fsm_evento_t ev, int32_t temp_centi,
 fsm_salidas_t fsm_salidas(fsm_estado_t estado)
 {
     switch (estado) {
-    /*                                verde          rojo           vent.  servo */
-    case FSM_INICIO:     return (fsm_salidas_t){ LED_ENCENDIDO, LED_ENCENDIDO, false, 0  };
-    case FSM_OPERANDO:   return (fsm_salidas_t){ LED_ENCENDIDO, LED_APAGADO,   false, 0  };
-    case FSM_ENFRIANDO:  return (fsm_salidas_t){ LED_PARPADEO,  LED_APAGADO,   true,  90 };
-    case FSM_EMERGENCIA: return (fsm_salidas_t){ LED_APAGADO,   LED_ENCENDIDO, false, 0  };
-    case FSM_FALLA:      return (fsm_salidas_t){ LED_APAGADO,   LED_PARPADEO,  false, 0  };
-    default:             return (fsm_salidas_t){ LED_APAGADO,   LED_PARPADEO,  false, 0  };
+    /*                                verde          rojo           ventilador */
+    case FSM_INICIO:     return (fsm_salidas_t){ LED_ENCENDIDO, LED_ENCENDIDO, false };
+    case FSM_OPERANDO:   return (fsm_salidas_t){ LED_ENCENDIDO, LED_APAGADO,   false };
+    case FSM_ENFRIANDO:  return (fsm_salidas_t){ LED_PARPADEO,  LED_APAGADO,   true };
+    case FSM_EMERGENCIA: return (fsm_salidas_t){ LED_APAGADO,   LED_ENCENDIDO, false };
+    case FSM_FALLA:      return (fsm_salidas_t){ LED_APAGADO,   LED_PARPADEO,  false };
+    default:             return (fsm_salidas_t){ LED_APAGADO,   LED_PARPADEO,  false };
     }
 }
 

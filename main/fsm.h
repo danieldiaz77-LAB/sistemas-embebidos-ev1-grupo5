@@ -14,7 +14,7 @@
 typedef enum {
     FSM_INICIO = 0,   /* prueba de lampara + calibracion del ambiente      */
     FSM_OPERANDO,     /* temperatura bajo el setpoint: ventilador apagado  */
-    FSM_ENFRIANDO,    /* temperatura alta: ventilador ON, compuerta abierta */
+    FSM_ENFRIANDO,    /* diferencia alta: ventilador ON                     */
     FSM_EMERGENCIA,   /* boton presionado: todo apagado, ENCLAVADO          */
     FSM_FALLA,        /* sin lecturas del sensor: todo apagado              */
     FSM_NUM_ESTADOS
@@ -39,8 +39,7 @@ typedef enum { LED_APAGADO = 0, LED_ENCENDIDO, LED_PARPADEO } led_modo_t;
 typedef struct {
     led_modo_t verde;
     led_modo_t rojo;
-    bool ventilador;
-    uint32_t servo_grados;   /* 0 = compuerta cerrada, 90 = abierta */
+    bool ventilador;         /* unico actuador desde el hito 3 (el servo se retiro) */
 } fsm_salidas_t;
 
 /* Transicion: estado actual + evento -> estado siguiente.
