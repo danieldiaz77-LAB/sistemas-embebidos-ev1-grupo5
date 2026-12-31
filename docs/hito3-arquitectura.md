@@ -20,6 +20,10 @@ Cambios respecto del hito 2:
 
 ## 1. Diagrama de bloques (hardware)
 
+![Hardware y buses del hito 3](img/hardware-hito3.png)
+
+Versión en Mermaid:
+
 ```mermaid
 flowchart LR
     subgraph IN[Entradas]
@@ -103,6 +107,34 @@ Placa: ESP32 DevKit de 38 pines con USB-C (chip USB CP2102). En la placa los pin
 Fuente de laboratorio NEWRUIKE XCRK305MS (0–30 V, 0–5 A). Se ajusta a **12 V** y se limita la corriente a **0,3 A** *antes* de conectar el ventilador. El ventilador de 40 mm consume unos 0,1 a 0,2 A, así que el límite no lo frena, pero protege si hay un cortocircuito.
 
 ---
+
+### Tipo de cada componente y por qué bus llega
+
+Para la ESP32 **todas las señales son digitales**. La única analógica es la termocupla, y el MAX6675 la convierte a digital antes de que llegue a la placa. No se usa el ADC interno de la ESP32: el ADC2 deja de funcionar con el Wi-Fi activo y el ADC1 es poco lineal.
+
+| Componente | Qué es | Señal | Bus / interfaz | Detalle |
+|---|---|---|---|---|
+| ESP32 DevKit | Microcontrolador de 2 núcleos con Wi-Fi | — | — | Corre FreeRTOS a 160 MHz |
+| BMP280 | Sensor de temperatura (y presión) del aire de la sala | **Digital**: mide en analógico por dentro y entrega el número ya convertido | I2C, dirección 0x76 | Resolución 0,01 °C |
+| Termocupla K | Dos metales unidos en la punta: generan unos 41 µV por °C | **Analógica** | — (va al MAX6675) | Mide el aire dentro del tubo |
+| MAX6675 | Conversor de termocupla a digital: amplifica, compensa la junta fría y convierte | **Digital** (12 bits) | SPI, solo lectura | Pasos de 0,25 °C; 0,22 s por medición |
+| Pantalla OLED | Visualizador de 128 × 64 píxeles, controlador SSD1306 | **Digital** | I2C, dirección 0x3C | Mismo bus que el BMP280 |
+| Botón | Entrada mecánica | **Digital** (0 o 1) | GPIO con interrupción | Pull-up interno; flanco de bajada |
+| LEDs | Indicadores | **Digital** (encendido/apagado) | GPIO de salida | 220 Ω en serie |
+| Relé (escudo D1 mini) | Interruptor electromecánico con transistor y diodo | **Digital** (encendido/apagado) | GPIO de salida | Bobina de 5 V; contactos para los 12 V |
+| Ventilador de 12 V | Actuador del lazo | Potencia (encendido/apagado) | Contactos del relé | Fuente aparte, límite 0,3 A |
+
+### Los buses y cuáles se comparten
+
+| Bus | Pines | Quién lo usa | ¿Compartido? | Cómo se reparte |
+|---|---|---|---|---|
+| **I2C** | G21 (SDA), G22 (SCL) | BMP280 (0x76) y OLED (0x3C) | **Sí, en el cable**: dos aparatos en los mismos 2 hilos | Cada aparato tiene su **dirección**: la ESP32 nombra al que quiere y solo ese responde. En el software tiene **un solo dueño**, la tarea `temperature`, que usa uno y después el otro |
+| **SPI2** | G14 (SCK), G25 (CS), G26 (SO) | MAX6675 | No | Dueña única: la tarea `termocupla`. El cable CS elige al MAX6675 |
+| **GPIO** | G16 (entrada); G17, G27, G19 (salidas) | Botón; LEDs y relé | No | El botón lo atiende la ISR; las salidas solo las escribe `control`. G19 maneja a la vez el relé y el LED amarillo |
+| **UART0** | TX (G1), RX (G3), por el USB | Monitor serie y carga del programa | No | Lo usa ESP-IDF; no se conecta nada más ahí |
+| **Wi-Fi** | Antena interna | Panel web (`/api/temp`) | — | Lo atiende la tarea HTTP de ESP-IDF |
+
+**Diferencia entre I2C y SPI:** I2C usa 2 cables para todos y separa a los aparatos por dirección; es más lento (aquí 100 kHz para el BMP280 y 400 kHz para la pantalla) pero ahorra pines. SPI usa un cable de selección (CS) por aparato y un reloj más rápido; aquí basta 1 MHz porque el MAX6675 entrega solo 16 bits por lectura.
 
 ## 3. Arquitectura de software por capas
 
@@ -276,16 +308,49 @@ delta = T_tubo (filtrada) − T_ambiente (filtrada) − offset
 
 Por eso hay que **encender siempre con el tubo frío**: si se enciende tibio, el offset absorbe ese calor y el umbral queda corrido. En una prueba se encendió con la termocupla tibia y el offset salió +1,47 °C: hubo que calentar 1,5 °C más para que enfriara.
 
-### Histéresis: sí, el sistema funciona con histéresis
+### Histéresis: qué es y cómo se hizo
+
+**Qué es.** Histéresis significa usar **dos umbrales distintos**: uno para encender y otro, más bajo, para apagar. Es lo mismo que hace el termostato de una estufa o de un refrigerador: no se prende y se apaga en el mismo grado exacto.
+
+**El problema que resuelve.** Con un solo umbral (por ejemplo, 5,00 °C para todo), cuando el delta oscila cerca del límite pasaría esto, segundo a segundo: 5,02 → enciende · 4,98 → apaga · 5,01 → enciende · 4,99 → apaga. El relé haría clic cada segundo (se gasta, porque es mecánico) y el ventilador nunca alcanzaría a mover aire. A ese parpadeo se le llama *chattering*. Las lecturas siempre tienen algo de ruido (el MAX6675 salta de a 0,25 °C), así que esto pasaría seguro.
+
+**La regla del proyecto:**
 
 | Si está en... | Pasa a... | Cuando... |
 |---|---|---|
 | OPERANDO (ventilador apagado) | ENFRIANDO | delta **≥ 5,00 °C** (`sp_on`) |
 | ENFRIANDO (ventilador encendido) | OPERANDO | delta **≤ 4,50 °C** (`sp_off`) |
+| Cualquiera de los dos | **se queda donde está** | delta entre 4,50 y 5,00 °C (la banda) |
 
-Entre 4,50 y 5,00 °C **no cambia de estado**: se queda en el que estaba. Esa banda de 0,5 °C evita que el ventilador se prenda y apague a cada rato cuando la temperatura oscila justo en el límite (el relé es mecánico y se gasta con cada conmutación).
+Para volver a cambiar hay que cruzar toda la banda de 0,5 °C, y el ruido de las lecturas es menor que eso. Por eso deja de tiritar.
 
-**Evidencia real (29-dic, monitor serie):** a los 30 s el delta llegó a 5,65 °C y pasó a ENFRIANDO. Mientras se enfriaba, el delta bajó a 4,95, 4,87, 4,74 y 4,66 °C, y **siguió en ENFRIANDO** porque todavía estaba sobre 4,50. Recién a los 222 s, con 4,49 °C, volvió a OPERANDO.
+![Histéresis: la regla y la prueba real](img/histeresis-hito3.png)
+
+**Cómo se programó.** La histéresis no es un filtro aparte: sale sola de la máquina de estados, porque **cada estado compara con un umbral distinto**. En `control.c` se fijan los dos números:
+
+```c
+#define DELTA_ON_CENTI    500   /* enfría con 5,00 °C          */
+#define HISTERESIS_CENTI  50    /* para 0,50 °C más abajo       */
+lim.sp_on  = DELTA_ON_CENTI;                      /* 500 → 5,00 °C */
+lim.sp_off = DELTA_ON_CENTI - HISTERESIS_CENTI;   /* 450 → 4,50 °C */
+```
+
+Y en `fsm.c`, cada estado mira solo el umbral que le corresponde:
+
+```c
+case FSM_OPERANDO:   /* ventilador apagado: solo mira sp_on  */
+    if (ev == EV_TEMP && delta >= lim->sp_on)  return FSM_ENFRIANDO;
+    return FSM_OPERANDO;
+case FSM_ENFRIANDO:  /* ventilador encendido: solo mira sp_off */
+    if (ev == EV_TEMP && delta <= lim->sp_off) return FSM_OPERANDO;
+    return FSM_ENFRIANDO;
+```
+
+Un delta de 4,80 °C deja a OPERANDO en OPERANDO (no llega a 5,00) y a ENFRIANDO en ENFRIANDO (no baja de 4,50). El estado actual es la "memoria" que decide cuál de los dos umbrales se usa.
+
+**Evidencia real (29-dic, monitor serie):** a los 30 s el delta llegó a 5,65 °C y pasó a ENFRIANDO. Mientras se enfriaba, el delta bajó a 4,95, 4,87, 4,74 y 4,66 °C, y **siguió en ENFRIANDO** porque todavía estaba sobre 4,50. Recién a los 222 s, con 4,49 °C, volvió a OPERANDO. El relé hizo un solo clic al encender y uno al apagar.
+
+**Por qué 0,5 °C de banda.** Es el doble del paso del MAX6675 (0,25 °C) y mayor que el ruido observado del delta (unas décimas). Una banda más ancha haría el control más lento en apagar; una más angosta volvería a tiritar.
 
 ---
 

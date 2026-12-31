@@ -71,7 +71,17 @@ Suaviza saltos aislados (el MAX6675 salta de a 0,25 °C) sin retrasar mucho la r
 
 ### D5. Histéresis de 0,5 °C
 
-Se enciende en 5,00 °C y se apaga en 4,50 °C. Sin esa banda, con el delta oscilando en 5,0, el relé conmutaría cada segundo: se gasta el contacto y el ventilador nunca alcanza a mover aire. Probado en la placa: entre 4,95 y 4,66 °C el sistema siguió enfriando, y se apagó recién en 4,49 °C.
+**Qué es:** dos umbrales en vez de uno. Enciende con delta ≥ 5,00 °C y apaga con delta ≤ 4,50 °C; entre los dos, se queda como estaba.
+
+| Opción | Problema |
+|---|---|
+| Un solo umbral (5,00 °C para encender y apagar) | Con el ruido de las lecturas (pasos de 0,25 °C), el relé haría clic cada segundo cerca del límite (*chattering*): se gasta el contacto y el ventilador no alcanza a mover aire |
+| Banda de 0,5 °C ✅ | Es el doble del paso del MAX6675 y mayor que el ruido del delta: para volver a cambiar hay que cruzar toda la banda |
+| Banda más ancha (por ejemplo, 2 °C) | Apagaría demasiado tarde: el tubo quedaría mucho más frío de lo necesario |
+
+**Cómo se hizo:** no es un filtro aparte. Cada estado de la FSM compara con su propio umbral: OPERANDO solo mira `sp_on` y ENFRIANDO solo mira `sp_off` (`sp_off = sp_on − 0,50`). El estado actual es la memoria que decide qué umbral se usa.
+
+**Probado en la placa (29-dic):** entre 4,95 y 4,66 °C el sistema siguió enfriando, y se apagó recién en 4,49 °C. Gráfico en `docs/img/histeresis-hito3.png`.
 
 ### D6. Ventilador con relé (encendido/apagado), sin PWM
 
