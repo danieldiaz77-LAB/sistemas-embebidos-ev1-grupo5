@@ -1,28 +1,30 @@
-# Lazo cerrado de temperatura con ESP32 · EV2
+# Lazo cerrado de temperatura con ESP32 · Hito 3
 
-Proyecto del Grupo 5 para Programación de Sistemas Embebidos: prototipo a escala del colector SBS. La ESP32 mide la temperatura del aire (BMP280, I2C) cada 1 s; una máquina de estados enciende un ventilador y abre una compuerta (servo SG90) cuando la temperatura supera el setpoint, y los apaga con histéresis. Un botón de emergencia por interrupción detiene los actuadores (enclavado, rearme manual) y dos LEDs muestran el estado. La temperatura y el estado se ven por puerto serie y en un panel web alojado en la ESP32.
+Proyecto del Grupo 5 para Programación de Sistemas Embebidos: prototipo a escala del colector SBS. La ESP32 mide cada 1 s el aire de la sala (BMP280, I2C) y el aire dentro de un tubo de PVC (termocupla K con MAX6675, SPI). Cuando el tubo queda 5 °C más caliente que la sala, una máquina de estados enciende un ventilador de 12 V a través de un relé, y lo apaga cuando la diferencia baja a 4,5 °C (histéresis). Un botón de emergencia por interrupción detiene el ventilador (enclavado, rearme manual). Tres LEDs, una pantalla OLED y un panel web alojado en la ESP32 muestran el estado.
 
-**Diseño completo (bloques, tareas, sincronización, máquina de estados, requerimientos y guion de la demo): [`docs/arquitectura.md`](docs/arquitectura.md).**
+**Hito 3:**
+- Tareas, eventos, sincronización, conexiones y máquina de estados: [`docs/hito3-arquitectura.md`](docs/hito3-arquitectura.md).
+- Decisiones del equipo y por qué: [`docs/hito3-decisiones.md`](docs/hito3-decisiones.md).
+- Montaje por fases y pruebas en la placa: [`docs/hito3-montaje.md`](docs/hito3-montaje.md).
 
-**Resultados de las pruebas en la placa y conexiones en la protoboard: [`docs/pruebas.md`](docs/pruebas.md).**
+**Hito 2 (EV2), como referencia:** [`docs/arquitectura.md`](docs/arquitectura.md) y [`docs/pruebas.md`](docs/pruebas.md).
 
 ## Hardware y conexiones
 
-La placa del prototipo es la **SparkFun ESP32 Thing Plus** (ESP32 con 16 MB de flash). En esa placa el SDA es el pin serigrafiado **21**, no el marcado "23/SDA". El firmware también funciona en la ESP32 DevKit de 38 pines usada en la EV1.
-
-Todos los pines están definidos en `main/board_pins.h`.
+El firmware funciona en la ESP32 DevKit de 38 pines (prototipo de Daniel) y en la SparkFun ESP32 Thing Plus (prototipo de Eduardo): los números de GPIO son los mismos. Todos los pines están definidos en `main/board_pins.h`; la tabla completa, con el porqué de cada pin, está en `docs/hito3-arquitectura.md`.
 
 | Elemento | ESP32 | Notas |
 | --- | --- | --- |
 | BMP280 VCC / GND | 3V3 / GND | |
 | BMP280 SDA / SCL | GPIO21 / GPIO22 | I2C, dirección 0x76 |
+| OLED SSD1306 SDA / SCL | GPIO21 / GPIO22 | Mismo bus I2C, dirección 0x3C; VCC a 3V3 |
+| MAX6675 SCK / CS / SO | GPIO14 / GPIO25 / GPIO26 | SPI de solo lectura; VCC a 3V3 |
 | LED verde | GPIO17 | Con 220 Ω en serie |
 | LED rojo | GPIO27 | Con 220 Ω en serie |
+| LED amarillo | GPIO19 | Con 220 Ω en serie; se prende junto con el relé |
 | Botón de emergencia | GPIO16 | A GND; pull-up interno |
-| Servo SG90 (señal) | GPIO18 | Alimentación a 5 V (VUSB), GND común |
-| Relé HL-52S (In1) | GPIO19 | Se activa con nivel bajo; módulo alimentado a 5 V |
-| Ventilador | Contactos COM y NO del relé | De 12 V, alimentado a 5 V |
-| LED amarillo | GPIO19 | De 3V3 al GPIO19 con 220 Ω; indica la orden de enfriar |
+| Relé (señal) | GPIO19 | `VENTILADOR_NIVEL_ON`: 1 para el escudo D1 mini (Daniel), 0 para el HL-52S (Eduardo) |
+| Ventilador de 12 V | Contactos COM y NO del relé | Fuente de 12 V con límite de 0,3 A; nunca toca la ESP32 |
 
 El firmware utiliza la dirección I2C `0x76` y admite los identificadores `0x58` (BMP280) y `0x60` (BME280). El identificador se imprime como `chip_id` al inicializar el sensor. Solo se utiliza la medición de temperatura. Las resistencias pull-up internas están desactivadas: el bus necesita pull-ups a 3,3 V, normalmente presentes en el módulo; comprobarlas antes de agregar otras.
 
@@ -57,14 +59,17 @@ Cambiar `/dev/ttyUSB0` por el puerto detectado. Para salir del monitor: `Ctrl+]`
 
 La clave corresponde exclusivamente al punto de acceso de demostración, no a una red doméstica. La ESP32 crea una red local sin acceso a Internet. El panel se sirve desde la placa y no usa servicios externos. `/api/temp` devuelve el estado y la temperatura en centésimas de grado.
 
-El periodo de lectura es de 1 segundo. El panel muestra además el estado de la máquina de estados y el setpoint (ventilador ON / OFF). El navegador conserva hasta 300 muestras; el historial no se guarda permanentemente en la placa.
+El periodo de lectura es de 1 segundo. El panel muestra el tubo y el ambiente en dos curvas, la diferencia (ΔT), el offset, el umbral y el estado de la máquina de estados. "Exportar CSV" descarga ambiente, tubo y ΔT. El navegador conserva hasta 300 muestras; el historial no se guarda permanentemente en la placa.
 
 ## Organización
 
-- `main/main.c`: tarea de adquisición (`temperature`), estado compartido, Wi-Fi y servidor HTTP.
-- `main/control.c`: tarea `control` (dueña de la FSM y de los actuadores), cola de eventos e ISR del botón.
+- `main/main.c`: tareas `temperature` (BMP280 y pantalla) y `termocupla` (MAX6675), estado compartido, Wi-Fi y servidor HTTP.
+- `main/control.c`: tarea `control` (dueña de la FSM y de los actuadores), cola de eventos, ISR del botón, offset y cálculo de la diferencia.
 - `main/fsm.c` y `main/fsm.h`: máquina de estados en C puro (sin ESP-IDF), probada en el PC.
-- `main/actuadores.c`: LEDs, ventilador (GPIO) y servo (PWM con LEDC).
+- `main/actuadores.c`: LEDs y relé del ventilador (GPIO).
+- `main/max6675.c`, `main/max6675.h` y `main/max6675_decode.h`: lectura de la termocupla por SPI.
+- `main/oled.c` y `main/oled.h`: pantalla SSD1306 por I2C.
+- `main/oled_gfx.c`, `main/pantalla.c`: dibujo de la pantalla en C puro, probado en el PC.
 - `main/board_pins.h`: único lugar con números de pin.
 - `main/idf_component.yml`: fija ESP-IDF 6.0.3 (otra versión detiene el build).
 - `main/bmp280.c` y `main/bmp280.h`: identificación, calibración y lectura del sensor.
@@ -77,15 +82,17 @@ El periodo de lectura es de 1 segundo. El panel muestra además el estado de la 
 
 ```bash
 gcc -std=c11 -Wall -Wextra -Werror -Imain tests/fsm_host.c main/fsm.c -o /tmp/fsm_host && /tmp/fsm_host
+gcc -std=c11 -Wall -Wextra -Werror -Imain tests/max6675_host.c -o /tmp/max && /tmp/max
+gcc -std=c11 -Wall -Wextra -Werror -Imain tests/oled_host.c main/pantalla.c main/oled_gfx.c main/fsm.c -o /tmp/oled && /tmp/oled
 ```
 
-Resultado esperado: `45/45 pruebas OK`.
+Resultados esperados: `40/40`, `10/10` y `13/13`.
 
 Si se edita `dashboard.html`, ejecutar `python3 embed_web.py` antes de compilar. El archivo generado se incluye para permitir la compilación directa del proyecto.
 
 ## Pruebas
 
-El equipo confirmó una prueba funcional de esta versión en su placa. No se adjuntan registros de esa sesión, por lo que no se atribuyen resultados específicos de precisión, duración ni recuperación ante fallos.
+Las pruebas en la placa del hito 3 (montaje por fases, latencias y mediciones) están en `docs/hito3-montaje.md` y `docs/hito3-arquitectura.md`.
 
 Pruebas aisladas en Linux, con Node.js y GCC:
 
@@ -99,9 +106,11 @@ La prueba de JavaScript simula el DOM. La prueba de C simula I2C y comprueba com
 
 ## Alcance y límites
 
-Esta versión mide la temperatura y controla el ventilador y la compuerta con una máquina de estados e histéresis. No implementa PID, velocidad variable del ventilador, control de RPM ni calefactor. El sensor ambiental de la demo no sustituye la termocupla prevista en el anteproyecto. La exactitud necesita contrastarse con una referencia independiente.
+Esta versión mide dos temperaturas y controla el ventilador por encendido y apagado, con una máquina de estados e histéresis. No implementa PID, velocidad variable del ventilador, control de RPM ni calefactor. El servo de la compuerta del hito 2 se retiró. La termocupla tiene un error típico de ±2 °C: el offset corrige la diferencia entre los dos sensores, pero la exactitud absoluta necesita contrastarse con una referencia independiente.
 
 ## Referencias
 
 - Bosch Sensortec: hojas de datos de BMP280 y BME280, registros y compensación de temperatura.
+- Maxim Integrated: hoja de datos del MAX6675 (conversor de termocupla K, SPI).
+- Solomon Systech: hoja de datos del SSD1306 (controlador de la pantalla OLED).
 - Espressif: documentación de ESP-IDF para ESP32, I2C, Wi-Fi, HTTP y FreeRTOS.

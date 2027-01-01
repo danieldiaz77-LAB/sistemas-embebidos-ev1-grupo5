@@ -78,7 +78,6 @@ int main(void)
     for (int i = 0; i < FSM_NUM_ESTADOS; i++) {
         const fsm_salidas_t o = fsm_salidas((fsm_estado_t)i);
         VERIFICAR(o.ventilador == (i == FSM_ENFRIANDO), fsm_nombre((fsm_estado_t)i));
-        VERIFICAR((o.servo_grados == 90U) == (i == FSM_ENFRIANDO), "servo abierto solo en ENFRIANDO");
     }
     VERIFICAR(fsm_salidas(FSM_EMERGENCIA).rojo == LED_ENCENDIDO, "EMERGENCIA: rojo fijo");
     VERIFICAR(fsm_salidas(FSM_EMERGENCIA).verde == LED_APAGADO, "EMERGENCIA: verde apagado");

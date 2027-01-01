@@ -14,14 +14,18 @@
 #define PERIODO_LED_MS    250      /* despertar minimo de la tarea (parpadeo 2 Hz)   */
 #define SIN_SENSOR_US     3000000  /* 3 s sin lecturas = FALLA                       */
 #define ANTIRREBOTE_US    300000   /* pulsaciones a menos de 300 ms se ignoran       */
-#define MUESTRAS_CALIB    5        /* lecturas para estimar el ambiente               */
-#define OFFSET_SP_CENTI   150      /* setpoint = ambiente + 1,50 C                    */
-#define HISTERESIS_CENTI  50       /* apaga 0,50 C bajo el setpoint                   */
+#define MUESTRAS_CALIB    5        /* pares tubo/ambiente para medir el offset         */
+#define DELTA_ON_CENTI    500      /* enfria cuando el tubo supera al ambiente en 5 C  */
+#define HISTERESIS_CENTI  50       /* deja de enfriar 0,50 C mas abajo (4,50 C)        */
 #define PRIORIDAD_CONTROL 6        /* mayor que la del sensor (5)                     */
 
-/* Mensaje de la cola. Lo usan la tarea del sensor (EV_TEMP) y la ISR del boton (EV_BOTON). */
+/* De donde viene una lectura (EV_TEMP). */
+typedef enum { FUENTE_AMBIENTE = 0, FUENTE_TUBO } fuente_t;
+
+/* Mensaje de la cola. Lo usan las tareas de los sensores (EV_TEMP) y la ISR del boton (EV_BOTON). */
 typedef struct {
     fsm_evento_t tipo;
+    fuente_t fuente;      /* solo para EV_TEMP: BMP280 o MAX6675   */
     int32_t temp_centi;   /* solo para EV_TEMP                     */
     int64_t t_us;         /* instante en que ocurrio (esp_timer)   */
 } evento_msg_t;
@@ -47,22 +51,28 @@ static void IRAM_ATTR isr_boton(void *arg)
     if (despertar == pdTRUE) portYIELD_FROM_ISR();
 }
 
-void control_post_temperature(int32_t centi)
+static void encolar_lectura(fuente_t fuente, int32_t centi)
 {
     if (s_cola == NULL) return;
-    const evento_msg_t ev = { .tipo = EV_TEMP, .temp_centi = centi, .t_us = esp_timer_get_time() };
+    const evento_msg_t ev = { .tipo = EV_TEMP, .fuente = fuente, .temp_centi = centi,
+                              .t_us = esp_timer_get_time() };
     /* Timeout 0: si la cola esta llena se descarta la lectura y el sensor no se bloquea. */
     if (xQueueSend(s_cola, &ev, 0) != pdTRUE) ESP_LOGW(TAG, "cola llena: lectura descartada");
 }
 
+void control_post_temperature(int32_t centi) { encolar_lectura(FUENTE_AMBIENTE, centi); }
+void control_post_tubo(int32_t centi)        { encolar_lectura(FUENTE_TUBO, centi); }
+
 /* ---------- Consumidor: la tarea de control (duena de la FSM y de los actuadores) ---------- */
 
-static void publicar(fsm_estado_t estado, const fsm_limites_t *lim)
+static void publicar(fsm_estado_t estado, const fsm_limites_t *lim, int32_t offset, int32_t delta)
 {
-    taskENTER_CRITICAL(&s_mux);   /* seccion critica muy corta: 3 asignaciones */
+    taskENTER_CRITICAL(&s_mux);   /* seccion critica muy corta: 5 asignaciones */
     s_info.estado = estado;
     s_info.sp_on = lim->sp_on;
     s_info.sp_off = lim->sp_off;
+    s_info.offset_centi = offset;
+    s_info.delta_centi = delta;
     taskEXIT_CRITICAL(&s_mux);
 }
 
@@ -83,31 +93,47 @@ static void aplicar_salidas(fsm_estado_t estado, bool fase)
     ventilador(s.ventilador);
 }
 
-/* Media movil de 3 muestras: suaviza picos aislados del sensor. */
-static int32_t filtrar(int32_t nueva)
+/* Media movil de 3 muestras: suaviza picos aislados. Una por sensor. */
+typedef struct {
+    int32_t ventana[3];
+    int indice;
+    int usadas;
+} media_t;
+
+static int32_t filtrar(media_t *m, int32_t nueva)
 {
-    static int32_t ventana[3];
-    static int indice = 0;
-    static int usadas = 0;
-    ventana[indice] = nueva;
-    indice = (indice + 1) % 3;
-    if (usadas < 3) usadas++;
+    m->ventana[m->indice] = nueva;
+    m->indice = (m->indice + 1) % 3;
+    if (m->usadas < 3) m->usadas++;
     int32_t suma = 0;
-    for (int i = 0; i < usadas; i++) suma += ventana[i];
-    return suma / usadas;
+    for (int i = 0; i < m->usadas; i++) suma += m->ventana[i];
+    return suma / m->usadas;
 }
 
+/*
+ * Hito 3: control por DIFERENCIA de temperatura.
+ *   delta = T_tubo - T_ambiente - offset
+ * El offset se mide en INICIO, con el tubo sin calentar (los dos sensores en el mismo aire):
+ * corrige que la termocupla y el BMP280 no marcan exactamente lo mismo (la termocupla
+ * puede errar un par de grados). La FSM no cambia: recibe delta como "temperatura" y
+ * umbrales de delta (sp_on = 5,00 C, sp_off = 4,50 C).
+ */
 static void control_task(void *arg)
 {
     (void)arg;
     fsm_estado_t estado = FSM_INICIO;
     fsm_limites_t lim = { 0, 0 };
+    media_t m_amb = {0}, m_tubo = {0};
     int32_t suma_calib = 0;
     int n_calib = 0;
-    int64_t ultima_lectura_us = esp_timer_get_time();
+    int32_t offset = 0;
+    int32_t t_amb = 0;               /* ultima temperatura ambiente filtrada           */
+    bool hay_amb = false;
+    const int64_t arranque = esp_timer_get_time();
+    int64_t ultimo_amb_us = arranque;
+    int64_t ultimo_tubo_us = arranque;
     int64_t ultimo_boton_us = 0;
-    int32_t t_ultima = 0;            /* ultima temperatura filtrada: decide el rearme */
-    uint32_t ultimo_servo = 0;
+    int32_t t_ultima = 0;            /* ultima diferencia corregida: decide el rearme  */
     bool fase = false;
 
     aplicar_salidas(estado, fase);   /* INICIO: ambos LEDs encendidos (prueba de lampara) */
@@ -118,6 +144,7 @@ static void control_task(void *arg)
         const bool hay = xQueueReceive(s_cola, &ev, pdMS_TO_TICKS(PERIODO_LED_MS)) == pdTRUE;
         const int64_t ahora = esp_timer_get_time();
         const fsm_estado_t antes = estado;
+        bool nuevo_delta = false;
 
         if (hay && ev.tipo == EV_BOTON) {
             /* Antirrebote por tiempo: un contacto mecanico genera varios flancos. */
@@ -125,32 +152,43 @@ static void control_task(void *arg)
                 ultimo_boton_us = ev.t_us;
                 estado = fsm_paso(estado, EV_BOTON, t_ultima, &lim);
             }
-        } else if (hay && ev.tipo == EV_TEMP) {
-            ultima_lectura_us = ahora;
-            /* Calibra con las primeras lecturas, aunque se haya pulsado el boton en INICIO. */
-            if (n_calib < MUESTRAS_CALIB) {
-                suma_calib += ev.temp_centi;
+        } else if (hay && ev.tipo == EV_TEMP && ev.fuente == FUENTE_AMBIENTE) {
+            ultimo_amb_us = ahora;
+            t_amb = filtrar(&m_amb, ev.temp_centi);
+            hay_amb = true;
+        } else if (hay && ev.tipo == EV_TEMP && ev.fuente == FUENTE_TUBO) {
+            ultimo_tubo_us = ahora;
+            const int32_t t_tubo = filtrar(&m_tubo, ev.temp_centi);
+            const bool amb_ok = hay_amb && (ahora - ultimo_amb_us <= SIN_SENSOR_US);
+            if (!amb_ok) {
+                /* Sin ambiente no hay diferencia que calcular: la vigilancia decide abajo. */
+            } else if (n_calib < MUESTRAS_CALIB) {
+                /* Calibra con las primeras lecturas, aunque se haya pulsado el boton en INICIO. */
+                suma_calib += ev.temp_centi - t_amb;
                 n_calib++;
-                ESP_LOGI(TAG, "calibrando ambiente %d/%d", n_calib, MUESTRAS_CALIB);
+                ESP_LOGI(TAG, "calibrando offset tubo-ambiente %d/%d", n_calib, MUESTRAS_CALIB);
                 if (n_calib == MUESTRAS_CALIB) {
-                    const int32_t ambiente = suma_calib / MUESTRAS_CALIB;
-                    t_ultima = ambiente;
-                    lim.sp_on = ambiente + OFFSET_SP_CENTI;
-                    lim.sp_off = lim.sp_on - HISTERESIS_CENTI;
-                    ESP_LOGI(TAG, "ambiente=%.2f C | ventilador ON en %.2f C, OFF en %.2f C",
-                             ambiente / 100.0, lim.sp_on / 100.0, lim.sp_off / 100.0);
+                    offset = suma_calib / MUESTRAS_CALIB;
+                    lim.sp_on = DELTA_ON_CENTI;
+                    lim.sp_off = DELTA_ON_CENTI - HISTERESIS_CENTI;
+                    t_ultima = 0;
+                    ESP_LOGI(TAG, "offset=%.2f C | enfria con delta >= %.2f C, para con <= %.2f C",
+                             offset / 100.0, lim.sp_on / 100.0, lim.sp_off / 100.0);
                     estado = fsm_paso(estado, EV_LISTO, 0, &lim);
+                    nuevo_delta = true;
                 }
             } else {
-                const int32_t t = filtrar(ev.temp_centi);
-                t_ultima = t;
-                estado = fsm_paso(estado, EV_TEMP, t, &lim);
-                ESP_LOGI(TAG, "T=%.2f C (filtrada) | %s", t / 100.0, fsm_nombre(estado));
+                const int32_t delta = t_tubo - t_amb - offset;
+                t_ultima = delta;
+                nuevo_delta = true;
+                estado = fsm_paso(estado, EV_TEMP, delta, &lim);
+                ESP_LOGI(TAG, "tubo=%.2f amb=%.2f delta=%.2f C | %s",
+                         t_tubo / 100.0, t_amb / 100.0, delta / 100.0, fsm_nombre(estado));
             }
         }
 
-        /* Vigilancia del sensor: se revisa en cada despertar, haya llegado evento o no. */
-        if (ahora - ultima_lectura_us > SIN_SENSOR_US) {
+        /* Vigilancia de AMBOS sensores: se revisa en cada despertar, haya llegado evento o no. */
+        if (ahora - ultimo_amb_us > SIN_SENSOR_US || ahora - ultimo_tubo_us > SIN_SENSOR_US) {
             estado = fsm_paso(estado, EV_SIN_SENSOR, 0, &lim);
         }
 
@@ -158,26 +196,19 @@ static void control_task(void *arg)
         fase = ((ahora / 1000) / PERIODO_LED_MS) % 2 == 0;
         aplicar_salidas(estado, fase);
 
-        /* El servo se mueve solo cuando cambia la posicion pedida (no en cada vuelta). */
-        const uint32_t servo = fsm_salidas(estado).servo_grados;
-        if (servo != ultimo_servo) {
-            (void)servo_grados(servo);
-            ultimo_servo = servo;
-        }
-
         if (estado != antes) {
             ESP_LOGW(TAG, "%s -> %s", fsm_nombre(antes), fsm_nombre(estado));
             if (antes == FSM_EMERGENCIA || antes == FSM_FALLA) {
-                /* Evidencia del punto de decision: con que temperatura se eligio el destino. */
-                ESP_LOGI(TAG, "retoma con T=%.2f C (SP_off=%.2f C)", t_ultima / 100.0, lim.sp_off / 100.0);
+                /* Evidencia del punto de decision: con que diferencia se eligio el destino. */
+                ESP_LOGI(TAG, "retoma con delta=%.2f C (SP_off=%.2f C)", t_ultima / 100.0, lim.sp_off / 100.0);
             }
             if (estado == FSM_EMERGENCIA) {
                 /* Evidencia de tiempo real: cuanto tardo desde la ISR hasta apagar actuadores. */
                 ESP_LOGW(TAG, "latencia boton -> actuadores = %lld us",
                          (long long)(esp_timer_get_time() - ultimo_boton_us));
             }
-            publicar(estado, &lim);
         }
+        if (estado != antes || nuevo_delta) publicar(estado, &lim, offset, t_ultima);
     }
 }
 

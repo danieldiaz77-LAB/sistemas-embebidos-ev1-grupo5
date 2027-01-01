@@ -1,5 +1,7 @@
 # Arquitectura EV2 — Lazo cerrado de temperatura (Grupo 5)
 
+> **Documento del hito 2 (EV2).** En el hito 3 se agregó la termocupla, el control pasó a la diferencia tubo − ambiente y se retiró el servo. Ver `docs/hito3-arquitectura.md` y `docs/hito3-decisiones.md`.
+
 Prototipo a escala del colector SBS: la ESP32 mide la temperatura del aire (BMP280), decide con una máquina de estados y actúa sobre un ventilador y una compuerta (servo). Un botón de emergencia por interrupción detiene los actuadores. Los LEDs muestran el estado.
 
 > Los diagramas están en Mermaid: GitHub los dibuja solo. Para las diapositivas, pegar cada bloque en https://mermaid.live y exportar a PNG/SVG.
